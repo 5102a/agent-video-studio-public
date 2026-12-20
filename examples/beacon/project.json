@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "width": 1280,
+  "height": 720,
+  "fps": 24,
+  "assets": {
+    "music": {
+      "kind": "audio",
+      "path": "media/music.wav"
+    },
+    "dusk": {
+      "kind": "video",
+      "path": "media/dusk.mp4"
+    },
+    "find": {
+      "kind": "video",
+      "path": "media/find.mp4"
+    },
+    "reply": {
+      "kind": "video",
+      "path": "media/reply.mp4"
+    },
+    "lift": {
+      "kind": "video",
+      "path": "media/lift.mp4"
+    },
+    "rise": {
+      "kind": "video",
+      "path": "media/rise.mp4"
+    },
+    "dawn": {
+      "kind": "video",
+      "path": "media/dawn.mp4"
+    }
+  },
+  "audio": "music",
+  "shots": [
+    {
+      "id": "dusk",
+      "asset": "dusk",
+      "frames": 120,
+      "caption": "港口灯光渐暗。"
+    },
+    {
+      "id": "find",
+      "asset": "find",
+      "frames": 120,
+      "caption": "微光在掌心出现。"
+    },
+    {
+      "id": "reply",
+      "asset": "reply",
+      "frames": 120,
+      "caption": "灯光从海岸亮起。"
+    },
+    {
+      "id": "lift",
+      "asset": "lift",
+      "frames": 120,
+      "caption": "双手托起微光。"
+    },
+    {
+      "id": "rise",
+      "asset": "rise",
+      "frames": 120
+    },
+    {
+      "id": "dawn",
+      "asset": "dawn",
+      "frames": 120,
+      "caption": "灯影映亮港湾。"
+    }
+  ]
+}

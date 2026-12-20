@@ -1,0 +1,10 @@
+# Default owner for all paths (maintainer identifier only; no personal contact data).
+* @5102a
+
+# Security, CI and release surfaces require owner review.
+/.github/ @5102a
+/SECURITY.md @5102a
+/requirements*.txt @5102a
+/requirements/ @5102a
+/sbom/ @5102a
+/tools/ @5102a

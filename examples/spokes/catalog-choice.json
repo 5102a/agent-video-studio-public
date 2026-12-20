@@ -1,0 +1,10 @@
+{
+  "fingerprint": "9b6b4a923013650a557bbfa4b7688c665869dfb29011d068c8302a5d2ea7e420",
+  "choices": {
+    "hook": {
+      "component": "paradox",
+      "reason": "Open with the apparent reversal and save the aliasing explanation for the ending.",
+      "sha256": "c7a788d238480c01a7598727486866ffc5879deab7b7d525b7d9d48720dfd9f0"
+    }
+  }
+}

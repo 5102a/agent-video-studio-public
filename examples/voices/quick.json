@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "duration_ms": 7450,
+  "roles": {
+    "guide": {
+      "provider": "cast",
+      "voice": "soprano"
+    },
+    "reply": {
+      "provider": "cast",
+      "voice": "alto"
+    }
+  },
+  "segments": [
+    {
+      "id": "listen",
+      "role": "guide",
+      "start_ms": 150,
+      "text": "Please listen closely to this short opening line."
+    },
+    {
+      "id": "window",
+      "role": "reply",
+      "start_ms": 3350,
+      "text": "The sample line repeats with a different voice."
+    }
+  ]
+}

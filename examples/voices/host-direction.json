@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "source": "qwen3-tts-voice-design",
+  "actors": [
+    {
+      "id": "anchor",
+      "scene": "Single-voice briefing",
+      "note": "Keep a natural pace throughout",
+      "profile": {
+        "category": "person",
+        "name": "Anchor fixture",
+        "appearance_brief": "A synthetic voice fixture for a clear single-voice briefing.",
+        "description": "Synthetic host calibration fixture",
+        "voice": {
+          "timbre": "Neutral, clear synthetic voice",
+          "range": "Middle register with natural pacing",
+          "style_tags": [
+            "neutral",
+            "clear",
+            "natural"
+          ]
+        }
+      },
+      "script": "This is a synthetic host line for a neutral single-voice briefing.",
+      "seed": 707
+    }
+  ]
+}

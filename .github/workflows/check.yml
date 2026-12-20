@@ -1,0 +1,65 @@
+name: Check video
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    name: render (${{ matrix.python-version }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python-version: "3.11"
+            extras: ".[art]"
+          - python-version: "3.12"
+            extras: ".[art,dusk]"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install FFmpeg from Ubuntu
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version
+          ffprobe -version
+          python3 --version
+      - name: Install locked optional dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --no-cache-dir \
+            -c requirements-constraints.txt "${{ matrix.extras }}"
+      - name: Verify Python and test discovery
+        run: |
+          python -B - <<'PY'
+          import sys
+          import unittest
+
+          if sys.version_info < (3, 11):
+              sys.exit("Python 3.11+ required")
+          if not unittest.defaultTestLoader.discover("tests").countTestCases():
+              sys.exit("No tests discovered")
+          PY
+      - name: Harness drift check
+        run: python -X utf8 -B tools/harness_check.py --json
+      - name: Test real video output
+        run: python -B -m unittest discover -s tests -v
+      - name: CLI smoke
+        run: |
+          python -B -m avs --help > /dev/null
+          python -B -m avs plan examples/cuts.json > /dev/null

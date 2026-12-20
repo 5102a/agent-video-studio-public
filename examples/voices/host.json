@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "duration_ms": 21500,
+  "roles": {
+    "host": {
+      "provider": "cast",
+      "voice": "anchor"
+    }
+  },
+  "segments": [
+    {
+      "id": "explain",
+      "role": "host",
+      "start_ms": 150,
+      "text": "This is a synthetic host take used to test a single-voice recording session."
+    }
+  ]
+}

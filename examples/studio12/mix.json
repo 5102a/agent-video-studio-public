@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "duration": 12,
+  "peak_db": -2,
+  "duck_db": -11,
+  "lufs": -16,
+  "tracks": [
+    {
+      "role": "voice",
+      "path": "voice/narration.wav"
+    },
+    {
+      "role": "music",
+      "path": "music.wav",
+      "gain_db": -13,
+      "fade_out": 0.9
+    },
+    {
+      "role": "sfx",
+      "path": "sfx.wav",
+      "gain_db": -7
+    }
+  ]
+}

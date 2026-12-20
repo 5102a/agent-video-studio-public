@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>剪辑台 · AVS Studio</title>
+  <link rel="stylesheet" href="/edit.css">
+  <script defer src="/edit.js"></script>
+</head>
+<body>
+<header>
+  <a href="/" title="返回工作台"><svg width="30" height="30" viewBox="0 0 36 36" aria-hidden="true"><path fill="#FFAF79" d="M2 27 13 5h7L9 27zm11 0L24 5l11 22h-7l-4-9-4 9z"/><path fill="#FF865B" d="M2 30h33v2H2z"/></svg>工作台</a>
+  <span class="divider">/</span><h1 id="title">剪辑台</h1><span id="stage" role="status">正在连接</span>
+  <button id="export" disabled><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13v7h16v-7M12 15V3m-5 5 5-5 5 5"/></svg>导出选区</button>
+</header>
+<div id="notice" role="status" hidden></div>
+<main hidden>
+  <section class="viewer" aria-label="预览">
+    <div class="meta"><strong id="shot"></strong><span id="spec"></span></div>
+    <div class="screen">
+      <video id="video" muted playsinline preload="auto" aria-label="样片"></video>
+      <span id="empty" hidden>等待已验证的样片</span>
+      <span id="caption"></span>
+    </div>
+    <div class="transport">
+      <span><b id="clock"></b> / <span id="duration"></span></span>
+      <div class="buttons">
+        <button id="prev" aria-label="上一帧" title="上一帧 (←)"><svg viewBox="0 0 24 24"><path d="M5 5v14m14-14L9 12l10 7Z"/></svg></button>
+        <button id="play" aria-label="播放" title="播放 / 暂停 (空格)"><svg viewBox="0 0 24 24"><path id="symbol" d="M6 4l14 8-14 8Z"/></svg></button>
+        <button id="next" aria-label="下一帧" title="下一帧 (→)"><svg viewBox="0 0 24 24"><path d="M19 5v14M5 5l10 7-10 7Z"/></svg></button>
+      </div>
+      <div class="buttons">
+        <button id="loop" aria-pressed="false" title="循环播放选区"><svg viewBox="0 0 24 24"><path d="M3 11V7h17l-4-4m5 10v4H4l4 4"/></svg>循环</button>
+        <button id="sound" aria-pressed="false">开启声音</button>
+      </div>
+    </div>
+  </section>
+  <section class="timeline">
+    <div class="meta"><h2>时间线</h2><span id="summary"></span><b id="frame"></b></div>
+    <div class="lanes">
+      <div id="labels"><small>时间</small><span>画面</span></div>
+      <div id="strip">
+        <canvas id="ruler" height="54"></canvas>
+        <div id="shots"></div><div id="waves"></div>
+        <div id="selection"></div><div id="head"></div>
+        <input id="scrub" type="range" min="0" step="1" value="0" aria-label="定位帧">
+      </div>
+    </div>
+  </section>
+  <aside>
+    <section>
+      <div class="meta"><h2>剪辑区间</h2><button id="reset">恢复全片</button></div>
+      <div class="marks">
+        <label>入点帧<input type="number" id="start" min="0" step="1"></label>
+        <label>出点帧（不含）<input type="number" id="end" min="1" step="1"></label>
+        <button id="in">设为入点 · I</button><button id="out">设为末帧 · O</button>
+      </div>
+      <p id="range"></p>
+      <p id="task" role="status"></p><a id="download" download hidden>下载成片 ↓</a>
+    </section>
+    <section>
+      <div class="meta"><h2>混音</h2><span>静音 / 独听计入导出</span></div>
+      <div id="mixer"></div>
+      <p id="audioStatus" role="status"></p>
+    </section>
+    <section>
+      <div class="meta"><h2>版本记录</h2><span id="revision"></span></div>
+      <div id="versions"></div>
+    </section>
+  </aside>
+</main>
+<dialog><div class="meta"><h2 id="versionTitle"></h2><button id="close">关闭</button></div>
+  <video id="take" muted controls playsinline></video><p id="digest"></p>
+</dialog>
+</body>
+</html>

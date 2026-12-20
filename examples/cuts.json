@@ -1,0 +1,9 @@
+{
+  "version": 1, "width": 360, "height": 640, "fps": 24,
+  "markers": {"accent": 12, "resolve": 24},
+  "shots": [
+    {"id": "stage", "color": "#081520", "until": "accent"},
+    {"id": "beat", "color": "#FFAA64", "until": "resolve"},
+    {"id": "end", "color": "#7DE5CF", "frames": 24}
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "duration_ms": 19000,
+  "roles": {
+    "lead": {
+      "provider": "cast",
+      "voice": "soprano"
+    },
+    "second": {
+      "provider": "cast",
+      "voice": "tenor"
+    },
+    "host": {
+      "provider": "cast",
+      "voice": "anchor"
+    }
+  },
+  "segments": [
+    {
+      "id": "mic0",
+      "role": "lead",
+      "start_ms": 100,
+      "text": "This is the same synthetic line spoken by three voices for comparison."
+    },
+    {
+      "id": "mic1",
+      "role": "second",
+      "start_ms": 6400,
+      "text": "This is the same synthetic line spoken by three voices for comparison."
+    },
+    {
+      "id": "mic2",
+      "role": "host",
+      "start_ms": 12400,
+      "text": "This is the same synthetic line spoken by three voices for comparison."
+    }
+  ]
+}

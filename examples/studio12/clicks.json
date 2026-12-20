@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "duration": 12,
+  "tracks": [
+    {
+      "role": "sfx",
+      "events": [
+        {
+          "kind": "click",
+          "start": 1.75,
+          "duration": 0.09,
+          "note": 80,
+          "gain_db": -6
+        },
+        {
+          "kind": "click",
+          "start": 5.25,
+          "duration": 0.09,
+          "note": 80,
+          "gain_db": -6
+        },
+        {
+          "kind": "click",
+          "start": 11,
+          "duration": 0.09,
+          "note": 80,
+          "gain_db": -6
+        }
+      ]
+    }
+  ]
+}

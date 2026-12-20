@@ -1,0 +1,17 @@
+{
+  "version": 1, "width": 1280, "height": 720, "fps": 24,
+  "markers": {"downbeat": 96, "half": 192, "resolve": 288},
+  "assets": {
+    "title": {"kind": "video", "path": "media/intro.mp4"},
+    "sculpture": {"kind": "video", "path": "media/hero.mp4"},
+    "endcard": {"kind": "video", "path": "media/outro.mp4"},
+    "music": {"kind": "audio", "path": "media/score.wav"}
+  },
+  "audio": "music",
+  "shots": [
+    {"id": "intro", "asset": "title", "until": "downbeat"},
+    {"id": "drift", "asset": "sculpture", "until": "half", "caption": "同时经过最低点，短摆先折返。"},
+    {"id": "return", "asset": "sculpture", "in_frame": 96, "until": "resolve", "caption": "球各自往复，波沿整列传开。"},
+    {"id": "outro", "asset": "endcard", "frames": 96}
+  ]
+}

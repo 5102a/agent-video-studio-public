@@ -1,0 +1,12 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>AVS Studio · 动态样片库</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101217;color:#fcf9f6;font:15px/1.5 system-ui,"Noto Sans CJK SC","Source Han Sans SC",sans-serif}main,header{max-width:1780px;margin:auto;padding:24px 4vw}header{display:flex;align-items:center;gap:16px;flex-wrap:wrap}h1{font-size:25px;margin-right:auto}b,span{color:#ffac78}span{float:right;margin:14px 14px 0;font:14px monospace}main{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(328px,100%),1fr));gap:22px;padding-top:0}article{border:1px solid #30333d;background:#191c23;border-radius:13px;overflow:hidden;padding-bottom:16px}video{width:100%;display:block;aspect-ratio:16/9;background:#0e1013}h2,p,code{margin:12px 15px 4px}h2{font-size:17px}code,p{color:#b8bdca;font-size:13px}p{min-height:40px;margin-top:4px}input,a,button{font:inherit;background:#1c1f26;border:1px solid #363944;padding:8px 14px;color:white;border-radius:7px;text-decoration:none}button,a{cursor:pointer}button[aria-pressed=true],a{background:#ffac78;color:#11141d}section{display:flex;gap:4px}small{color:#b8bdca}</style>
+<header><h1><b>AVS</b>　动态样片库</h1><input type="search" placeholder="按用途或名称搜索" aria-label="查找样片"><section><button aria-pressed="true">全部</button><button>风格</button><button>动效</button></section><small aria-live="polite"></small><a href="reel.mp4">连续观看 ↗</a></header>
+<main><!--cards--></main>
+<script>
+const input=document.querySelector('input'), cards=[...document.querySelectorAll('article')],buttons=document.querySelectorAll('button');
+let mode='全部';
+function filter(){let count=0;for(const el of cards){el.hidden=!(mode==='全部'||mode===el.dataset.kind)||!el.textContent.toLowerCase().includes(input.value.trim().toLowerCase());if(!el.hidden)count++;else el.firstChild.pause()}document.querySelector('small').textContent=count+' 项'}
+input.oninput=filter;for(const b of buttons)b.onclick=()=>{mode=b.textContent;buttons.forEach(x=>x.setAttribute('aria-pressed',x===b));filter()};
+for(const el of cards){const v=el.firstChild;v.onplay=()=>cards.forEach(c=>{if(c!==el)c.firstChild.pause()})}filter();
+</script></html>

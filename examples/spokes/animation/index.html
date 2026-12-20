@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spokes: Temporal Aliasing</title>
+<style>
+  body { margin: 0; background: #F7F1DD; }
+  main { position: relative; width: 1280px; height: 720px; overflow: hidden; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<main data-composition-id="spokes" data-start="0" data-duration="20"
+      data-width="1280" data-height="720" data-fps="24">
+  <canvas width="1280" height="720" aria-label="Spokes: a geometric demonstration of temporal aliasing"></canvas>
+</main>
+<script>
+const c = document.querySelector("canvas").getContext("2d");
+const paper = "#F7F1DD", ink = "#191B19", red = "#F34927", blue = "#2048EF";
+const rad = Math.PI / 180;
+const ease = x => 1 - (1 - Math.max(0, Math.min(1, x))) ** 3;
+function label(str, x, y, size, color = ink, align = "left") {
+  c.font = '700 ' + size + 'px system-ui, "Noto Sans CJK SC", Arial, sans-serif';
+  c.textBaseline = "middle";
+  c.textAlign = align;
+  c.fillStyle = color;
+  c.fillText(str, x, y);
+}
+function arc(r, a, b, width, color) {
+  c.beginPath();
+  c.arc(0, 0, r, a * rad, b * rad, b < a);
+  c.lineWidth = width;
+  c.strokeStyle = color;
+  c.stroke();
+}
+function dot(x, y, r, color) {
+  c.beginPath();
+  c.arc(x, y, r, 0, Math.PI * 2);
+  c.fillStyle = color;
+  c.fill();
+}
+function ray(deg, a, b, width, color) {
+  c.save();
+  c.rotate(deg * rad);
+  c.fillStyle = color;
+  c.fillRect(a, -width / 2, b - a, width);
+  c.restore();
+}
+function arrow(r, start, end, width, color) {
+  arc(r, start, end, width, color);
+  c.save();
+  c.rotate(end * rad);
+  c.translate(r, 0);
+  c.scale(width, width * Math.sign(end - start));
+  c.beginPath();
+  c.moveTo(-1.7, -.3);
+  c.lineTo(1.7, -.3);
+  c.lineTo(0, 2.5);
+  c.fillStyle = color;
+  c.fill();
+  c.restore();
+}
+function wheel(r, angle) {
+  c.save();
+  c.scale(r / 250, r / 250);
+  c.rotate(angle * rad);
+  arc(238, 0, 360, 24, ink);
+  arc(232, 0, 360, 2, paper);
+  arc(218, 0, 360, 5, ink);
+  for (let i = 0; i < 12; i++) {
+    ray(i * 30, 31, 218, 5, ink);
+    ray(i * 30, 201, 218, 10, ink);
+    ray(i * 30, 35, 54, 9, ink);
+  }
+  dot(0, 0, 45, red);
+  dot(0, 0, 22, ink);
+  dot(0, 0, 11, paper);
+  c.restore();
+}
+function question(t, n) {
+  label("Why does", 72, 192, 98);
+  label("it reverse?", 68, 351 + 24 * (1 - ease(t)), 137, red);
+  label("A wheel turns forward, yet it looks reversed.", 80, 518, 32, blue);
+  c.translate(927, 318);
+  wheel(253, n * 27);
+  arrow(282, -29, -101 - 19 * t, 12, blue);
+}
+function spacing(t) {
+  label("12", 710, 186, 222, red);
+  label("spokes", 970, 221, 65);
+  label("All match", 727, 353, 78);
+  label("360° ÷ 12 = 30°", 731, 495, 58, blue);
+  c.translate(344, 317);
+  c.rotate((-25 + 10 * t) * rad);
+  wheel(240, 0);
+  for (let i = 0; i < 120; i++) {
+    ray(i * 3, 252, i % 10 ? 259 : 274, i % 10 ? 1.6 : 4, blue);
+  }
+  c.fillStyle = "rgba(32,72,239,.13)";
+  c.beginPath();
+  c.moveTo(0, 0);
+  c.arc(0, 0, 204, -90 * rad, -60 * rad);
+  c.fill();
+  arc(112, -90, -60, 7, blue);
+  label("30°", 43, -158, 33, blue, "center");
+}
+function displacement(t) {
+  label("Between frames", 72, 126, 74);
+  label("Actual turn: +27°", 76, 255, 44, red);
+  label("Apparent motion: −3°", 76, 334, 44, blue);
+  label("27° − 30° = −3°", 72, 486, 74);
+  label("The nearest spoke moves backward.", 76, 580, 28, blue);
+  c.translate(935, 345);
+  // Dashed previous frame, solid next frame. Replay in slow motion.
+  const phase = t % 2.5;
+  const angle = 27 * ease((phase - .12) / 1.42);
+  c.setLineDash([7, 7]);
+  for (let i = 0; i < 12; i++) {
+    c.save();
+    c.rotate(i * 30 * rad);
+    c.beginPath();
+    c.moveTo(42, 0);
+    c.lineTo(189, 0);
+    c.strokeStyle = blue;
+    c.lineWidth = 3;
+    c.stroke();
+    c.restore();
+  }
+  c.setLineDash([]);
+  wheel(222, angle);
+  ray(-90 + angle, 40, 192, 8, red);
+  ray(-120 + angle, 40, 192, 7, blue);
+  ray(-90, 228, 292, 3, ink);
+  if (angle > 2) arrow(254, -90, -90 + angle - 2, 6, red);
+  ray(-120 + angle, 228, 282, 4, blue);
+  dot(274 * Math.cos((-120 + angle) * rad), 274 * Math.sin((-120 + angle) * rad),
+      6 + 3 * Math.sin(7 * t), blue);
+}
+function conclusion(t, n) {
+  label("Temporal aliasing", 70, 157, 92, blue);
+  label("The wheel never", 74, 329, 65);
+  label("moved backward.", 74, 419, 65);
+  label("Frames skip motion.", 74, 509, 48);
+  // Show six in-between display steps for each camera interval.
+  for (const actual of [true, false]) {
+    c.save();
+    c.translate(actual ? 715 : 1062, 290);
+    const sign = actual ? 1 : -1;
+    const color = actual ? red : blue;
+    wheel(136, 27 * (actual ? n / 6 : Math.floor(n / 6)));
+    arrow(159, -90 - sign * 52, -90 + sign * (18 + 15 * t), 9, color);
+    label(actual ? "True motion" : "Sampled image", 0, 505 - 290, 36, color, "center");
+    c.restore();
+  }
+}
+const shots = [question, spacing, displacement, conclusion];
+function draw(t) {
+  const frame = Math.max(0, Math.min(479, Math.round(t * 24)));
+  const n = frame % 120;
+  c.save();
+  c.fillStyle = paper;
+  c.fillRect(0, 0, 1280, 720);
+  shots[Math.floor(frame / 120)](n / 24, n);
+  c.restore();
+}
+let time = 0;
+function seek(t) {
+  if (t === undefined) return time;
+  time = t;
+  draw(t);
+  return this;
+}
+window.__timelines = window.__timelines || {};
+window.__timelines["spokes"] = {
+  duration: () => 20, paused: () => true, pause() { return this; },
+  seek, time: seek, totalTime: seek
+};
+draw(0);
+</script>
+</body>
+</html>

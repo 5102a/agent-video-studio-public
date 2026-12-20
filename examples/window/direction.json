@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "plates": {
+    "window": {
+      "frame": {
+        "kind": "lintel",
+        "state": "fixed",
+        "depth": 0.6,
+        "box": [
+          0,
+          0,
+          1,
+          0.1
+        ]
+      },
+      "paper": {
+        "kind": "ribbon",
+        "state": "responsive",
+        "depth": 0.4,
+        "box": [
+          0.21,
+          0.02,
+          0.49,
+          0.68
+        ],
+        "anchor": "frame"
+      },
+      "cat": {
+        "kind": "animal",
+        "state": "actor",
+        "depth": 0.25,
+        "box": [
+          0.49,
+          0.3,
+          0.9,
+          0.89
+        ]
+      }
+    }
+  },
+  "shots": [
+    {
+      "start": 0,
+      "plate": "window",
+      "climate": "yard",
+      "cues": {
+        "strip": {
+          "target": "paper",
+          "role": "world",
+          "keep": true,
+          "why": "风从窗沿吹进来"
+        },
+        "blink": {
+          "target": "cat",
+          "role": "actor",
+          "track": "blink",
+          "keep": true,
+          "why": "听到纸条拍窗之后短眨一次"
+        }
+      }
+    },
+    {
+      "start": 96,
+      "plate": "window",
+      "climate": "yard",
+      "cues": {
+        "strip": {
+          "target": "paper",
+          "role": "world",
+          "keep": true,
+          "why": "纸条先落下，绳结还有回摆"
+        },
+        "blink": {
+          "target": "cat",
+          "role": "actor",
+          "track": "blink",
+          "keep": false,
+          "why": "还在听，不重复上一镜的反应"
+        }
+      }
+    }
+  ]
+}

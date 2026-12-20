@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "title": "Spokes: Temporal Aliasing",
+  "width": 1280,
+  "height": 720,
+  "fps": 24,
+  "frames": 480,
+  "beats": [
+    {
+      "id": "hook",
+      "intent": "Introduce the apparent reversal of a forward-turning wheel without revealing the answer yet.",
+      "tags": [
+        "wheel",
+        "direction"
+      ],
+      "motion": true,
+      "caption": "A wheel turns forward. Why does it look reversed?"
+    },
+    {
+      "id": "pattern",
+      "intent": "Show the repeated structure and use twelve spokes to explain the spacing.",
+      "tags": [
+        "wheel",
+        "symmetry"
+      ],
+      "motion": true,
+      "caption": "Twelve identical spokes, each thirty degrees apart."
+    },
+    {
+      "id": "step",
+      "intent": "Use the angle between two adjacent samples to explain the apparent reverse motion.",
+      "tags": [
+        "wheel",
+        "difference"
+      ],
+      "motion": true,
+      "caption": "A twenty-seven degree step per frame looks like a three degree reverse."
+    },
+    {
+      "id": "meaning",
+      "intent": "Return to the sampling process and explain the motion the camera misses.",
+      "tags": [
+        "wheel",
+        "takeaway"
+      ],
+      "motion": true,
+      "caption": "This is temporal aliasing. Only the image appears reversed."
+    }
+  ]
+}

@@ -1,0 +1,408 @@
+[
+  {
+    "id": "swiss-editorial",
+    "title": "瑞士编辑",
+    "family": "type",
+    "hint": "网格、一种字体、一个信号色，像印刷机一样精确",
+    "use": "作品集、Logo、数据"
+  },
+  {
+    "id": "kinetic-brutalist",
+    "title": "粗野动态排版",
+    "family": "type",
+    "hint": "巨字、硬切、高对比，字就是画面",
+    "use": "金句卡点、作品集"
+  },
+  {
+    "id": "risograph-print",
+    "title": "孔版印刷",
+    "family": "type",
+    "hint": "孔版印刷：套色错位、半调网点、纸纹",
+    "use": "宣传片、Logo、排版"
+  },
+  {
+    "id": "editorial-collage",
+    "title": "杂志拼贴",
+    "family": "type",
+    "hint": "杂志拼贴：剪纸边、胶带、照片碎片、手写标注",
+    "use": "宣传片、金句"
+  },
+  {
+    "id": "art-deco",
+    "title": "装饰艺术",
+    "family": "type",
+    "hint": "装饰艺术：阶梯、扇面、平行镶条，装饰组织构图与开合",
+    "use": "品牌宣传、片头、Logo"
+  },
+  {
+    "id": "one-line",
+    "title": "一笔线描",
+    "family": "type",
+    "hint": "一笔线描：连续路径勾出轮廓，也串起事物之间的关系",
+    "use": "品牌故事、讲解、Logo、循环"
+  },
+  {
+    "id": "concept-morph",
+    "title": "数学／概念形变",
+    "family": "type",
+    "hint": "数学／概念形变：保住对象对应关系，让推理在连续变化中可见",
+    "use": "数学讲解、科学概念、算法原理"
+  },
+  {
+    "id": "minimal-ui",
+    "title": "极简界面",
+    "family": "type",
+    "hint": "浅色、干净、弹簧手感的界面动效",
+    "use": "UI 演示、宣传片"
+  },
+  {
+    "id": "dark-keynote",
+    "title": "暗色发布会",
+    "family": "type",
+    "hint": "发布会：深色舞台、聚光、大数字、产品英雄镜头",
+    "use": "宣传片、数据"
+  },
+  {
+    "id": "isometric-infographic",
+    "title": "等距信息图",
+    "family": "type",
+    "hint": "等距视角的小世界，信息层层搭起来",
+    "use": "讲解、宣传片"
+  },
+  {
+    "id": "data-motion",
+    "title": "数据动态",
+    "family": "type",
+    "hint": "数字和图表本身就是主角",
+    "use": "数据爆点、宣传片"
+  },
+  {
+    "id": "blueprint",
+    "title": "工程蓝图",
+    "family": "retro",
+    "hint": "工程蓝图：投影、尺寸线、剖面与装配关系，逐层解释结构",
+    "use": "原理讲解、产品结构、方案对比"
+  },
+  {
+    "id": "hologram-hud",
+    "title": "全息空间界面",
+    "family": "retro",
+    "hint": "全息空间界面：有深度的线框、扫描切面、锚定对象的标注",
+    "use": "技术概念、系统讲解、片头"
+  },
+  {
+    "id": "pixel-game",
+    "title": "16-bit 像素游戏",
+    "family": "retro",
+    "hint": "16-bit 像素：小画布放大、步进、调色板",
+    "use": "作品集、循环、Logo"
+  },
+  {
+    "id": "pixel-diorama",
+    "title": "像素立体场景",
+    "family": "retro",
+    "hint": "像素立体场景：平面像素角色走入有光照、遮挡与纵深的布景",
+    "use": "故事宣传、游戏概念、片头、循环"
+  },
+  {
+    "id": "crt-vhs",
+    "title": "复古电视 / VHS",
+    "family": "retro",
+    "hint": "显像管和录像带：扫描线、色差、跟踪噪声",
+    "use": "片头、怀旧主题"
+  },
+  {
+    "id": "terminal-ascii",
+    "title": "终端 / ASCII",
+    "family": "retro",
+    "hint": "终端：等宽字符、光标、ASCII 图形",
+    "use": "开发者产品、片头"
+  },
+  {
+    "id": "glitch-digital",
+    "title": "数字故障",
+    "family": "retro",
+    "hint": "数字故障：块状错位、像素排序、乱码重排，故障落在拍上",
+    "use": "片头、金句卡点、电子音乐"
+  },
+  {
+    "id": "synthwave-neon",
+    "title": "合成波霓虹",
+    "family": "retro",
+    "hint": "合成波：80 年代想象的未来，夜色、霓虹、镀铬，信号按主题挑",
+    "use": "片头、音乐向"
+  },
+  {
+    "id": "glass-material",
+    "title": "玻璃金属材质",
+    "family": "retro",
+    "hint": "玻璃、金属和光，镜头在空间里慢慢运动",
+    "use": "产品宣传、Logo"
+  },
+  {
+    "id": "soft-3d-toy",
+    "title": "软萌 3D",
+    "family": "retro",
+    "hint": "软萌 3D：圆润、哑光、黏土和玩具感",
+    "use": "宣传片、吉祥物、讲解"
+  },
+  {
+    "id": "liquid-shader",
+    "title": "液态着色器",
+    "family": "retro",
+    "hint": "液态与流体：融球、金属液、噪声流动",
+    "use": "片头、转场、Logo"
+  },
+  {
+    "id": "stained-glass",
+    "title": "彩色玻璃镶嵌",
+    "family": "shape",
+    "hint": "彩色玻璃镶嵌：金属接缝分隔透光色片，彩光随背光落入空间",
+    "use": "文化工艺、品牌情绪、Logo"
+  },
+  {
+    "id": "tilt-shift-miniature",
+    "title": "移轴微缩",
+    "family": "shape",
+    "hint": "移轴微缩：俯斜视角、选择性焦点和局部活动，缩小一个世界",
+    "use": "服务流程、空间概览、循环"
+  },
+  {
+    "id": "generative-geometry",
+    "title": "生成几何",
+    "family": "shape",
+    "hint": "规则生成的阵列、波、对称图形",
+    "use": "循环、作品集、片头"
+  },
+  {
+    "id": "particle-field",
+    "title": "粒子场",
+    "family": "shape",
+    "hint": "成千上万的点：流动、聚合、组字、炸开",
+    "use": "签名时刻、Logo"
+  },
+  {
+    "id": "soft-organic",
+    "title": "柔光有机",
+    "family": "shape",
+    "hint": "柔光有机：颗粒渐变、慢慢变形的形状、衬线斜体",
+    "use": "品牌情绪片、生活方式宣传"
+  },
+  {
+    "id": "comic-pop",
+    "title": "漫画分格",
+    "family": "shape",
+    "hint": "漫画分格：粗墨线、网点、速度线、拟声大字",
+    "use": "金句卡点、游戏预告、功能演示"
+  },
+  {
+    "id": "flat-vector",
+    "title": "扁平插画",
+    "family": "shape",
+    "hint": "扁平插画：无描边色块的小世界，镜头在尺度之间穿行",
+    "use": "原理讲解、品牌故事"
+  },
+  {
+    "id": "guochao",
+    "title": "国潮纹样",
+    "family": "shape",
+    "hint": "国潮纹样：传统纹样和色彩，现代的版式和节奏",
+    "use": "节庆营销、国货宣传、Logo"
+  },
+  {
+    "id": "painterly",
+    "title": "油画笔触",
+    "family": "shape",
+    "hint": "油画笔触：方向场笔触、区域色组，画是活的",
+    "use": "品牌情绪片、文化艺术、片头"
+  },
+  {
+    "id": "cel-anime-80s",
+    "title": "80 年代赛璐璐动画",
+    "family": "shape",
+    "hint": "80 年代赛璐璐动画：手绘背景、硬边色层、有限姿态与摄影台镜头",
+    "use": "角色宣传、故事片头、预告"
+  },
+  {
+    "id": "rubber-hose",
+    "title": "橡皮管动画",
+    "family": "shape",
+    "hint": "橡皮管动画：连续曲肢、挤压伸展、蓄力与反应驱动表演",
+    "use": "吉祥物、轻喜剧讲解、Logo"
+  },
+  {
+    "id": "whiteboard-explainer",
+    "title": "白板手绘解说",
+    "family": "paper",
+    "hint": "白板手绘解说：分笔绘制与箭头逐步说明关系，保留可回看的全局图",
+    "use": "原理讲解、流程说明、课程片段"
+  },
+  {
+    "id": "crayon-storybook",
+    "title": "蜡笔绘本",
+    "family": "paper",
+    "hint": "蜡笔、彩铅、水彩的绘本",
+    "use": "故事向宣传、讲解"
+  },
+  {
+    "id": "ink-wash",
+    "title": "水墨",
+    "family": "paper",
+    "hint": "水墨：晕染、飞白、留白",
+    "use": "东方题材、片头"
+  },
+  {
+    "id": "paper-cut",
+    "title": "纸艺分层",
+    "family": "paper",
+    "hint": "纸艺分层：剪纸、投影、纸纹、立体书",
+    "use": "宣传片、节日、讲解"
+  },
+  {
+    "id": "copperplate-engraving",
+    "title": "铜版雕刻",
+    "family": "paper",
+    "hint": "铜版雕刻：随形排线、交叉刻线、纸上图谱",
+    "use": "工艺宣传、讲解、产品细节、片头"
+  },
+  {
+    "id": "ukiyo-e",
+    "title": "浮世绘木版",
+    "family": "paper",
+    "hint": "浮世绘木版：主版墨线、分版套色、局部渐层与斜向截景",
+    "use": "文化工艺、旅行片头、品牌故事"
+  },
+  {
+    "id": "shadow-puppet",
+    "title": "透光皮影",
+    "family": "paper",
+    "hint": "透光皮影：染色镂空、关节操纵与幕布背光，叠片加深",
+    "use": "文化宣传、故事讲解、Logo"
+  },
+  {
+    "id": "illuminated-manuscript",
+    "title": "泥金手抄本",
+    "family": "paper",
+    "hint": "泥金手抄本：羊皮纸、墨字与金饰组成书页，装饰里发生局部故事",
+    "use": "文学片头、文化工艺、短寓言"
+  },
+  {
+    "id": "cinematic-title",
+    "title": "电影片头",
+    "family": "paper",
+    "hint": "电影片头：宽银幕、胶片颗粒、慢推、衬线大字",
+    "use": "片头、预告、Logo"
+  },
+  {
+    "id": "mixed-media-era",
+    "title": "年代媒介混搭",
+    "family": "paper",
+    "hint": "每个年代一种媒介，一根线串起整部片",
+    "use": "历史回顾、作品集"
+  },
+  {
+    "id": "reveal",
+    "title": "遮罩逐字",
+    "family": "recipes",
+    "hint": "reveal",
+    "use": "动效配方"
+  },
+  {
+    "id": "stretch",
+    "title": "前后沿拉伸",
+    "family": "recipes",
+    "hint": "stretch",
+    "use": "动效配方"
+  },
+  {
+    "id": "morph",
+    "title": "形态链",
+    "family": "recipes",
+    "hint": "morph",
+    "use": "动效配方"
+  },
+  {
+    "id": "cursor",
+    "title": "光标点击",
+    "family": "recipes",
+    "hint": "cursor",
+    "use": "动效配方"
+  },
+  {
+    "id": "portal",
+    "title": "穿越转场",
+    "family": "recipes",
+    "hint": "portal",
+    "use": "动效配方"
+  },
+  {
+    "id": "wipe",
+    "title": "遮罩擦除",
+    "family": "recipes",
+    "hint": "wipe",
+    "use": "动效配方"
+  },
+  {
+    "id": "particle-type",
+    "title": "粒子组字",
+    "family": "recipes",
+    "hint": "particle-type",
+    "use": "动效配方"
+  },
+  {
+    "id": "emitter",
+    "title": "无状态发射器",
+    "family": "recipes",
+    "hint": "emitter",
+    "use": "动效配方"
+  },
+  {
+    "id": "counter",
+    "title": "数值计数",
+    "family": "recipes",
+    "hint": "counter",
+    "use": "动效配方"
+  },
+  {
+    "id": "stroke",
+    "title": "矢量描边",
+    "family": "recipes",
+    "hint": "stroke",
+    "use": "动效配方"
+  },
+  {
+    "id": "loop",
+    "title": "无缝循环",
+    "family": "recipes",
+    "hint": "loop",
+    "use": "动效配方"
+  },
+  {
+    "id": "shader",
+    "title": "像素着色",
+    "family": "recipes",
+    "hint": "shader",
+    "use": "动效配方"
+  },
+  {
+    "id": "trail",
+    "title": "速度拖影",
+    "family": "recipes",
+    "hint": "trail",
+    "use": "动效配方"
+  },
+  {
+    "id": "beat",
+    "title": "节拍驱动",
+    "family": "recipes",
+    "hint": "beat",
+    "use": "动效配方"
+  },
+  {
+    "id": "pseudo-3d",
+    "title": "空间网格",
+    "family": "recipes",
+    "hint": "pseudo-3d",
+    "use": "动效配方"
+  }
+]

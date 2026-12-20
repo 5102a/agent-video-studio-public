@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "source": "qwen3-tts-voice-design",
+  "actors": [
+    {
+      "id": "soprano",
+      "scene": "Short spoken cue",
+      "note": "Keep the opening clear and light",
+      "profile": {
+        "category": "person",
+        "name": "Soprano fixture",
+        "appearance_brief": "A synthetic voice fixture designed for clear short announcements in a quiet room.",
+        "description": "Synthetic voice calibration fixture",
+        "voice": {
+          "timbre": "Bright, clear synthetic voice",
+          "range": "High register with steady pacing",
+          "style_tags": [
+            "clear",
+            "short",
+            "even"
+          ]
+        }
+      },
+      "script": "This is a synthetic test line for short spoken cues.",
+      "seed": 101
+    },
+    {
+      "id": "alto",
+      "scene": "Process walkthrough",
+      "note": "Leave room after each step",
+      "profile": {
+        "category": "person",
+        "name": "Alto fixture",
+        "appearance_brief": "A synthetic voice fixture used to read a calm step-by-step explanation.",
+        "description": "Synthetic voice calibration fixture",
+        "voice": {
+          "timbre": "Warm, steady synthetic voice",
+          "range": "Middle register with measured pacing",
+          "style_tags": [
+            "calm",
+            "steady",
+            "measured"
+          ]
+        }
+      },
+      "script": "This is a synthetic test line used to check a steady walkthrough.",
+      "seed": 202
+    },
+    {
+      "id": "mezzo",
+      "scene": "Two-speaker exchange",
+      "note": "Alternate cleanly with a second voice",
+      "profile": {
+        "category": "person",
+        "name": "Mezzo fixture",
+        "appearance_brief": "A synthetic voice fixture for a two-speaker rehearsal with clear turns.",
+        "description": "Synthetic voice calibration fixture",
+        "voice": {
+          "timbre": "Balanced, conversational synthetic voice",
+          "range": "Middle register with flexible pacing",
+          "style_tags": [
+            "balanced",
+            "conversational",
+            "clear"
+          ]
+        }
+      },
+      "script": "This is a synthetic test line for a two-speaker exchange.",
+      "seed": 303
+    },
+    {
+      "id": "tenor",
+      "scene": "Quick reference",
+      "note": "Keep each step easy to follow",
+      "profile": {
+        "category": "person",
+        "name": "Tenor fixture",
+        "appearance_brief": "A synthetic voice fixture suited to a concise list of short tasks.",
+        "description": "Synthetic voice calibration fixture",
+        "voice": {
+          "timbre": "Light, vivid synthetic voice",
+          "range": "Middle-high register with brisk pacing",
+          "style_tags": [
+            "brisk",
+            "bright",
+            "direct"
+          ]
+        }
+      },
+      "script": "This is a synthetic test line for a clear, concise list.",
+      "seed": 404
+    },
+    {
+      "id": "baritone",
+      "scene": "Background note",
+      "note": "Stay relaxed on the low notes",
+      "profile": {
+        "category": "person",
+        "name": "Baritone fixture",
+        "appearance_brief": "A synthetic voice fixture for calm background explanations.",
+        "description": "Synthetic voice calibration fixture",
+        "voice": {
+          "timbre": "Deep, calm synthetic voice",
+          "range": "Low-middle register with relaxed pacing",
+          "style_tags": [
+            "deep",
+            "relaxed",
+            "even"
+          ]
+        }
+      },
+      "script": "This is a synthetic test line for a calm background note.",
+      "seed": 505
+    },
+    {
+      "id": "bass",
+      "scene": "Closing summary",
+      "note": "End with a steady cadence",
+      "profile": {
+        "category": "person",
+        "name": "Bass fixture",
+        "appearance_brief": "A synthetic voice fixture for a short closing summary.",
+        "description": "Synthetic voice calibration fixture",
+        "voice": {
+          "timbre": "Low, resonant synthetic voice",
+          "range": "Low register with deliberate pacing",
+          "style_tags": [
+            "low",
+            "steady",
+            "grounded"
+          ]
+        }
+      },
+      "script": "This is a synthetic test line for a short closing summary.",
+      "seed": 606
+    }
+  ]
+}

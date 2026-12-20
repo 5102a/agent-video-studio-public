@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "audio": "media/score.wav",
+  "components": {
+    "paradox": {
+      "path": "media/paradox.mp4",
+      "description": "Title and a comparison of true forward motion with apparent reverse motion",
+      "tags": [
+        "wheel",
+        "direction"
+      ],
+      "frames": 120,
+      "fps": 24,
+      "width": 1280,
+      "height": 720,
+      "priority": 10
+    },
+    "spacing": {
+      "path": "media/spacing.mp4",
+      "description": "Animated angle markers around twelve equally spaced spokes",
+      "tags": [
+        "wheel",
+        "symmetry"
+      ],
+      "frames": 120,
+      "fps": 24,
+      "width": 1280,
+      "height": 720,
+      "priority": 10
+    },
+    "delta": {
+      "path": "media/delta.mp4",
+      "description": "Step through adjacent samples and equivalent angular displacement",
+      "tags": [
+        "wheel",
+        "difference"
+      ],
+      "frames": 120,
+      "fps": 24,
+      "width": 1280,
+      "height": 720,
+      "priority": 10
+    },
+    "summary": {
+      "path": "media/summary.mp4",
+      "description": "Contrast forward rotation with sampled reverse motion and name the effect",
+      "tags": [
+        "wheel",
+        "takeaway",
+        "direction"
+      ],
+      "frames": 120,
+      "fps": 24,
+      "width": 1280,
+      "height": 720,
+      "priority": 10
+    }
+  }
+}

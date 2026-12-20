@@ -1,0 +1,4 @@
+title = "AVS gitleaks configuration"
+[allowlist]
+description = "security/detect-secrets-allowlist.json stores only reviewed detect-secrets SHA-1 hashes and reasons, never credentials"
+paths = ['''security/detect-secrets-allowlist\.json$''']

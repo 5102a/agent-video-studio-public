@@ -1,0 +1,16 @@
+{
+  "shots": [
+    {
+      "color": "#10243D",
+      "frames": 24
+    },
+    {
+      "color": "#E99051",
+      "frames": 12
+    },
+    {
+      "color": "#87CCBE",
+      "frames": 36
+    }
+  ]
+}

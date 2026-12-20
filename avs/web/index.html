@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AVS Studio · 视频工作台</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true"><path fill="#FFAF79" d="M2 27 13 5h7L9 27zm11 0L24 5l11 22h-7l-4-9-4 9z"/><path fill="#FF865B" d="M2 30h33v2H2z"/></svg>AVS <span>Studio</span></div>
+  <span class="line"></span><span class="workspace">视频工作台</span>
+  <span id="status" role="status">正在连接</span>
+  <button id="connect" data-icon="plug">连接 Agent</button>
+</header>
+<div class="layout">
+  <nav aria-label="工程库">
+    <div class="heading"><h2>工程库</h2><span id="count" class="number"></span>
+      <button id="reloadLibrary" aria-label="刷新工程库" data-icon="refresh" title="刷新工程库"></button></div>
+    <label class="search"><span data-icon="search"></span><input type="search" id="search" placeholder="搜索工程" aria-label="搜索工程"></label>
+    <div id="library"></div>
+    <button id="import" data-icon="plus">导入说明</button>
+  </nav>
+  <section id="missingProject" hidden role="status">
+    <h1>工程尚未入库</h1>
+    <p>正在等待 <b id="missingID"></b>。登记完成后会自动显示，也可以从工程库选择其他作品。</p>
+  </section>
+  <main id="projectView">
+    <div class="top"><h1 id="title">正在加载工程</h1><span id="kind"></span>
+      <div class="top-actions"><button id="review" data-icon="check">质检</button>
+      <button id="build" class="primary" data-icon="render">渲染新版本</button></div>
+    </div>
+    <div class="viewer" id="viewer">
+      <video id="video" preload="metadata" muted playsinline aria-label="当前工程预览"></video>
+      <span id="empty" hidden>暂无样片，请先渲染</span>
+      <button id="largePlay" aria-label="播放预览" data-icon="play"></button>
+    </div>
+    <div class="transport">
+      <input type="range" min="0" max="1" value="0" id="scrub" aria-label="跳转到帧">
+      <div class="control-row">
+        <button id="mute" data-icon="muted" aria-label="开启声音"></button>
+        <span class="time"><b id="clock">00:00:00</b> / <span id="duration"></span></span>
+        <div class="playback">
+          <button id="prev" data-icon="prev" aria-label="上一镜"></button>
+          <button id="play" data-icon="play" aria-label="播放"></button>
+          <button id="next" data-icon="next" aria-label="下一镜"></button>
+        </div>
+        <button id="speed" title="播放速度">1×</button>
+        <button id="expand" data-icon="expand" aria-label="全屏"></button>
+      </div>
+    </div>
+    <section class="timeline">
+      <div class="heading"><h2>镜头序列</h2><span class="number" id="sceneCount"></span><span id="frame"></span></div>
+      <div id="shots"></div>
+      <div id="caption" aria-live="polite"></div>
+    </section>
+  </main>
+  <aside id="projectPanel">
+    <section class="spec">
+      <div class="heading"><h2>工程信息</h2><span data-icon="sliders"></span></div>
+      <dl id="meta"></dl>
+      <div class="actions">
+        <a id="editor" hidden>打开剪辑台</a>
+        <a id="download" data-icon="download" download>下载样片</a>
+        <button id="produce" data-icon="spark" hidden>按简报制作</button>
+      </div>
+    </section>
+    <section class="queue">
+      <div class="heading"><h2>任务队列</h2><span id="running" class="number"></span>
+      <button id="refresh" aria-label="刷新任务" data-icon="refresh"></button></div>
+      <div id="tabs"><button id="all" aria-pressed="true">全部</button><button id="current" aria-pressed="false">当前工程</button></div>
+      <div id="jobs"></div>
+    </section>
+  </aside>
+</div>
+<dialog id="modal"><div class="heading"><h2 id="modal-title"></h2><button id="close" aria-label="关闭" data-icon="close"></button></div><div id="details"></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>

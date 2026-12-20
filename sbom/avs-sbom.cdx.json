@@ -1,0 +1,162 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "pkg:pypi/numpy@2.4.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d8e8286dd7cea7895157318d1b91cdacac64c479f3cbc8dce548331728484751"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0"
+        }
+      ],
+      "name": "numpy",
+      "properties": [
+        {
+          "name": "avs:lock-file",
+          "value": "requirements-lock.txt"
+        },
+        {
+          "name": "avs:license-notes",
+          "value": "Wheel bundles OpenBLAS and GCC runtime libraries; dist-info/licenses records the bundled component notices, including GPL-3.0-or-later WITH GCC-exception-3.1 for the GCC runtime."
+        }
+      ],
+      "purl": "pkg:pypi/numpy@2.4.6",
+      "type": "library",
+      "version": "2.4.6"
+    },
+    {
+      "bom-ref": "pkg:pypi/opencv-python-headless@5.0.0.93",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "829717b6a95554f273e49e357cee3b3a2a26b6f4842fbc1bed2b45bdd8f87e0e"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0"
+        }
+      ],
+      "name": "opencv-python-headless",
+      "properties": [
+        {
+          "name": "avs:lock-file",
+          "value": "requirements-lock.txt"
+        },
+        {
+          "name": "avs:license-notes",
+          "value": "Metadata declares Apache 2.0; the wheel also carries cv2/LICENSE-3RD-PARTY.txt with bundled component licenses that must be preserved when redistributing the wheel."
+        }
+      ],
+      "purl": "pkg:pypi/opencv-python-headless@5.0.0.93",
+      "type": "library",
+      "version": "5.0.0.93"
+    },
+    {
+      "bom-ref": "pkg:pypi/pillow@13.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT-CMU"
+        }
+      ],
+      "name": "Pillow",
+      "properties": [
+        {
+          "name": "avs:lock-file",
+          "value": "requirements-lock.txt"
+        },
+        {
+          "name": "avs:license-notes",
+          "value": "Version 13.0.0 selected after pip-audit flagged 42 advisories against 12.3.0 (fixed in 13.0.0). Wheel ships its own LICENSE and third-party notices in dist-info/licenses."
+        }
+      ],
+      "purl": "pkg:pypi/pillow@13.0.0",
+      "type": "library",
+      "version": "13.0.0"
+    },
+    {
+      "bom-ref": "pkg:pypi/scipy@1.18.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5e4d44984abc0020154ea81b247adeddcc3ac5527b975ff798bd1ba0adc513c2"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "BSD-3-Clause"
+        }
+      ],
+      "name": "scipy",
+      "properties": [
+        {
+          "name": "avs:lock-file",
+          "value": "requirements-lock.txt"
+        },
+        {
+          "name": "avs:license-notes",
+          "value": "License metadata is the BSD-3-Clause text. The wheel bundles OpenBLAS/LAPACK and GCC runtime libraries with their own notices in scipy-1.18.1.dist-info/LICENSE.txt, including GPL-3.0-or-later WITH GCC-exception-3.1 for libgfortran."
+        }
+      ],
+      "purl": "pkg:pypi/scipy@1.18.1",
+      "type": "library",
+      "version": "1.18.1"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "pkg:pypi/numpy@2.4.6",
+        "pkg:pypi/opencv-python-headless@5.0.0.93",
+        "pkg:pypi/pillow@13.0.0",
+        "pkg:pypi/scipy@1.18.1"
+      ],
+      "ref": "agent-video-studio"
+    },
+    {
+      "dependsOn": [
+        "pkg:pypi/numpy@2.4.6"
+      ],
+      "ref": "pkg:pypi/scipy@1.18.1"
+    },
+    {
+      "dependsOn": [
+        "pkg:pypi/numpy@2.4.6"
+      ],
+      "ref": "pkg:pypi/opencv-python-headless@5.0.0.93"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "bom-ref": "agent-video-studio",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "name": "agent-video-studio",
+      "type": "application",
+      "version": "0.1.0.dev0"
+    },
+    "tools": [
+      {
+        "name": "generate_sbom.py",
+        "vendor": "Agent Video Studio",
+        "version": "1.0.0"
+      }
+    ]
+  },
+  "specVersion": "1.5",
+  "version": 1
+}

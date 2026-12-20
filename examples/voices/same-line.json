@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "duration_ms": 36000,
+  "roles": {
+    "soprano": {
+      "provider": "cast",
+      "voice": "soprano"
+    },
+    "alto": {
+      "provider": "cast",
+      "voice": "alto"
+    },
+    "mezzo": {
+      "provider": "cast",
+      "voice": "mezzo"
+    },
+    "tenor": {
+      "provider": "cast",
+      "voice": "tenor"
+    },
+    "baritone": {
+      "provider": "cast",
+      "voice": "baritone"
+    },
+    "bass": {
+      "provider": "cast",
+      "voice": "bass"
+    }
+  },
+  "segments": [
+    {
+      "id": "listen-soprano",
+      "role": "soprano",
+      "start_ms": 360,
+      "text": "This is one shared synthetic line for all six voices."
+    },
+    {
+      "id": "listen-alto",
+      "role": "alto",
+      "start_ms": 6360,
+      "text": "This is one shared synthetic line for all six voices."
+    },
+    {
+      "id": "listen-mezzo",
+      "role": "mezzo",
+      "start_ms": 12360,
+      "text": "This is one shared synthetic line for all six voices."
+    },
+    {
+      "id": "listen-tenor",
+      "role": "tenor",
+      "start_ms": 18360,
+      "text": "This is one shared synthetic line for all six voices."
+    },
+    {
+      "id": "listen-baritone",
+      "role": "baritone",
+      "start_ms": 24360,
+      "text": "This is one shared synthetic line for all six voices."
+    },
+    {
+      "id": "listen-bass",
+      "role": "bass",
+      "start_ms": 30360,
+      "text": "This is one shared synthetic line for all six voices."
+    }
+  ]
+}

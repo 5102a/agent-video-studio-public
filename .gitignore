@@ -1,0 +1,64 @@
+# Local credentials and per-machine configuration
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+
+# Video production belongs outside version control
+/inputs/
+/outputs/
+/renders/
+/examples/wave/media/
+/examples/wave/frames/
+/build/
+/dist/
+*.egg-info/
+/models/
+/cache/
+# Local outputs used in the examples and skill walkthroughs
+/work/
+/takes/
+/studies/
+/study-*/
+/gallery-*/
+/cache-talk-*/
+.avs-cache-v1/
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.wav
+*.flac
+*.mp3
+*.ogg
+*.aac
+*.png
+*.jpg
+*.jpeg
+*.srt
+*.ttf
+*.otf
+*.blend
+*.blend[0-9]*
+*.safetensors
+*.ckpt
+*.log
+
+# Local task queue and exports
+.avs-studio/
+
+# Credentials, certificates, model weights and local databases
+*.pem
+*.key
+*.p12
+*.pfx
+*.onnx
+*.pt
+*.pth
+*.gguf
+*.sqlite
+*.sqlite3
+*.db

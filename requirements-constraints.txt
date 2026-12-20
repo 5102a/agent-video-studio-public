@@ -1,0 +1,8 @@
+# Exact version pins derived from requirements-lock.txt, without wheel hashes.
+# Used where the verified win_amd64/cp312 wheel hashes do not apply.
+# Note: scipy 1.18.1 requires Python >=3.12; Python 3.11 jobs install ".[art]"
+# only and do not resolve scipy.
+Pillow==13.0.0
+numpy==2.4.6
+scipy==1.18.1
+opencv-python-headless==5.0.0.93

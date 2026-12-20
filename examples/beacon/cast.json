@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "assets": {
+    "pip": {
+      "kind": "character",
+      "version": 1,
+      "params": {
+        "shape": "round",
+        "color": "#FF893D",
+        "x": -1.28,
+        "yaw": 0.42
+      }
+    },
+    "moss": {
+      "kind": "character",
+      "version": 1,
+      "params": {
+        "shape": "square",
+        "color": "#50DCCB",
+        "x": 1.28,
+        "yaw": -0.42
+      }
+    },
+    "harbor": {
+      "kind": "set",
+      "version": 1,
+      "params": {}
+    },
+    "spark": {
+      "kind": "prop",
+      "version": 1,
+      "params": {
+        "color": "#FFBF39"
+      }
+    }
+  },
+  "shots": {
+    "dusk": {
+      "uses": [
+        "harbor",
+        "pip",
+        "moss"
+      ],
+      "camera": "wide",
+      "action": "blackout"
+    },
+    "find": {
+      "uses": [
+        "harbor",
+        "pip",
+        "spark"
+      ],
+      "camera": "orange",
+      "action": "discover"
+    },
+    "reply": {
+      "uses": [
+        "harbor",
+        "moss"
+      ],
+      "camera": "jade",
+      "action": "beckon"
+    },
+    "lift": {
+      "uses": [
+        "harbor",
+        "pip",
+        "moss",
+        "spark"
+      ],
+      "camera": "pair",
+      "action": "share"
+    },
+    "rise": {
+      "uses": [
+        "harbor",
+        "spark"
+      ],
+      "camera": "sky",
+      "action": "release"
+    },
+    "dawn": {
+      "uses": [
+        "harbor",
+        "pip",
+        "moss",
+        "spark"
+      ],
+      "camera": "crane",
+      "action": "celebrate"
+    }
+  }
+}

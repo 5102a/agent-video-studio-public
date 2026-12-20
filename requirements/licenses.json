@@ -1,0 +1,27 @@
+{
+  "schema": "avs.dependency_licenses.v1",
+  "recorded_at_utc": "2026-12-20",
+  "source": "importlib.metadata of the wheels pinned in requirements-lock.txt (CPython 3.12.10, win_amd64)",
+  "packages": {
+    "Pillow": {
+      "spdx": "MIT-CMU",
+      "metadata_field": "License-Expression",
+      "notes": "Version 13.0.0 selected after pip-audit flagged 42 advisories against 12.3.0 (fixed in 13.0.0). Wheel ships its own LICENSE and third-party notices in dist-info/licenses."
+    },
+    "numpy": {
+      "spdx": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+      "metadata_field": "License-Expression",
+      "notes": "Wheel bundles OpenBLAS and GCC runtime libraries; dist-info/licenses records the bundled component notices, including GPL-3.0-or-later WITH GCC-exception-3.1 for the GCC runtime."
+    },
+    "scipy": {
+      "spdx": "BSD-3-Clause",
+      "metadata_field": "License",
+      "notes": "License metadata is the BSD-3-Clause text. The wheel bundles OpenBLAS/LAPACK and GCC runtime libraries with their own notices in scipy-1.18.1.dist-info/LICENSE.txt, including GPL-3.0-or-later WITH GCC-exception-3.1 for libgfortran."
+    },
+    "opencv-python-headless": {
+      "spdx": "Apache-2.0",
+      "metadata_field": "License",
+      "notes": "Metadata declares Apache 2.0; the wheel also carries cv2/LICENSE-3RD-PARTY.txt with bundled component licenses that must be preserved when redistributing the wheel."
+    }
+  }
+}

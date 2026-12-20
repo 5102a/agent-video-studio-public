@@ -1,0 +1,16 @@
+# Agent Video Studio optional-extras lock (art + dusk).
+# Verified on 2026-12-20 with CPython 3.12.10, pip 26.2.1 and win_amd64 wheels.
+# Install on that exact platform/toolchain:
+#   python -m pip install --require-hashes -r requirements-lock.txt
+# Other platforms or Python versions (for example Python 3.11 + art only) use
+# the same pins without hashes:
+#   python -m pip install -c requirements-constraints.txt ".[art]"
+# The wheel hashes below are platform-specific; see docs/dependencies.md.
+Pillow==13.0.0 \
+    --hash=sha256:ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b
+numpy==2.4.6 \
+    --hash=sha256:d8e8286dd7cea7895157318d1b91cdacac64c479f3cbc8dce548331728484751
+scipy==1.18.1 \
+    --hash=sha256:5e4d44984abc0020154ea81b247adeddcc3ac5527b975ff798bd1ba0adc513c2
+opencv-python-headless==5.0.0.93 \
+    --hash=sha256:829717b6a95554f273e49e357cee3b3a2a26b6f4842fbc1bed2b45bdd8f87e0e

@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "duration_ms": 49000,
+  "roles": {
+    "first": {
+      "provider": "cast",
+      "voice": "alto",
+      "rate": 1
+    },
+    "second": {
+      "provider": "cast",
+      "voice": "baritone",
+      "rate": 2
+    }
+  },
+  "segments": [
+    {
+      "id": "dialogue-1",
+      "role": "first",
+      "start_ms": 0,
+      "text": "Let us begin with the first rehearsal line."
+    },
+    {
+      "id": "dialogue-2",
+      "role": "second",
+      "start_ms": 7000,
+      "text": "The next line follows after a short pause."
+    },
+    {
+      "id": "dialogue-3",
+      "role": "first",
+      "start_ms": 14000,
+      "text": "This is the third line in the same rehearsal."
+    },
+    {
+      "id": "dialogue-4",
+      "role": "second",
+      "start_ms": 21000,
+      "text": "Here is the fourth line for the second speaker."
+    },
+    {
+      "id": "dialogue-5",
+      "role": "first",
+      "start_ms": 28000,
+      "text": "The fifth line keeps the same steady rhythm."
+    },
+    {
+      "id": "dialogue-6",
+      "role": "second",
+      "start_ms": 35000,
+      "text": "The sixth line is ready when you are."
+    },
+    {
+      "id": "dialogue-7",
+      "role": "second",
+      "start_ms": 42000,
+      "text": "And this is the final line of the rehearsal."
+    }
+  ]
+}
