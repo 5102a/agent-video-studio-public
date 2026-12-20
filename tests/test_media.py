@@ -40,9 +40,23 @@ class MediaAudioTailTests(unittest.TestCase):
             sound.writeframes(struct.pack(f"<{len(values)}h", *values))
 
     def decoded(self):
+        probe = media._run(
+            "ffprobe", "-v", "error", "-select_streams", "a:0",
+            "-show_entries", "stream=time_base,duration_ts", "-of", "json", self.movie,
+        )
+        stream = json.loads(probe)["streams"][0]
+        numerator, denominator = (int(part) for part in stream["time_base"].split("/"))
+        presentation_samples = round(
+            Fraction(stream["duration_ts"]) * Fraction(numerator, denominator) * 48000
+        )
         raw = media._run("ffmpeg", "-v", "error", "-i", self.movie, "-map", "0:a:0",
                          "-f", "s16le", "-ac", "1", "-ar", "48000", "-")
-        return struct.unpack(f"<{len(raw) // 2}h", raw)
+        values = struct.unpack(f"<{len(raw) // 2}h", raw)
+        # FFmpeg 6/7 emit the final padded AAC frame when decoding to raw PCM,
+        # while FFmpeg 8/9 stop at the MP4 edit-list duration. Compare the
+        # decoded content against the exact presentation sample count declared
+        # by the container instead of codec frame padding.
+        return values[:presentation_samples]
 
     def test_zero_shortfall_and_longer_audio_trim_to_exact_round_sample_boundary(self):
         self.save()

@@ -786,7 +786,9 @@ class CliReceiptTests(unittest.TestCase):
                 if hardlink is not None:
                     self.assertEqual(hardlink.read_bytes(), sentinel)
 
-        # Caption subtitle alias with a trailing dot is rejected before creation.
+        # Caption subtitle aliases are rejected before creation. On Windows a
+        # trailing dot also resolves to the subtitle; on POSIX it is a distinct
+        # file name, so use a ".." spelling for the shared alias assertion.
         caption_project = self.root / "unknown-alias-caption.json"
         caption_project.write_text(json.dumps({
             "version": 1, "width": 64, "height": 64, "fps": 12,
@@ -794,15 +796,22 @@ class CliReceiptTests(unittest.TestCase):
         }), encoding="utf-8")
         new_movie = self.root / "unknown-alias-new.mp4"
         subtitle = new_movie.with_suffix(".srt")
-        proc = run_cli(
-            "avs", "render", "--unknown-flag", "unknown-value",
-            str(caption_project), str(new_movie),
-            "--receipt-file", str(subtitle) + ".",
-        )
-        self.assertEqual(proc.returncode, 1)
-        self.assertIn("receipt", proc.stderr.lower())
-        self.assertFalse(new_movie.exists())
-        self.assertFalse(subtitle.exists())
+        caption_aliases = [str(subdir / ".." / subtitle.name)]
+        if os.name == "nt":
+            caption_aliases.append(str(subtitle) + ".")
+        for alias in caption_aliases:
+            with self.subTest(caption_alias=alias):
+                proc = run_cli(
+                    "avs", "render", "--unknown-flag", "unknown-value",
+                    str(caption_project), str(new_movie),
+                    "--receipt-file", alias,
+                )
+                self.assertEqual(proc.returncode, 1)
+                self.assertIn("receipt", proc.stderr.lower())
+                self.assertIn("unrecognized arguments", proc.stderr)
+                self.assertFalse(Path(alias).exists())
+                self.assertFalse(new_movie.exists())
+                self.assertFalse(subtitle.exists())
 
         # New inspect_take output tree and build cache tree are never created.
         fresh_output = self.root / "unknown-fresh-inspect"

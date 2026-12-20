@@ -42,14 +42,55 @@ jobs:
           cd "$RUNNER_TEMP/scan-tree"
           "$RUNNER_TEMP/gitleaks" dir . --config .gitleaks.toml --no-banner --redact=100 --exit-code 1
       - name: TruffleHog 3.100.2 (checksum verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/trufflehog.tar.gz" \
-            https://github.com/trufflesecurity/trufflehog/releases/download/v3.100.2/trufflehog_3.100.2_linux_amd64.tar.gz
-          echo "95768c11ecada399e88df145e9ea00fee3a83f373a63498892b492b168b06ee6  $RUNNER_TEMP/trufflehog.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/trufflehog.tar.gz" -C "$RUNNER_TEMP" trufflehog
+          set -euo pipefail
+          url="https://github.com/trufflesecurity/trufflehog/releases/download/v3.100.2/trufflehog_3.100.2_linux_amd64.tar.gz"
+          expected_sha256="95768c11ecada399e88df145e9ea00fee3a83f473a63498892b492b168b06ee6"
+          expected_size="36866234"
+          archive="$RUNNER_TEMP/trufflehog.tar.gz"
+          asset_id="$(gh api repos/trufflesecurity/trufflehog/releases/tags/v3.100.2 \
+            --jq '.assets[] | select(.name == "trufflehog_3.100.2_linux_amd64.tar.gz") | .id')"
+          test -n "$asset_id"
+          verified=0
+          for attempt in 1 2 3; do
+            rm -f "$archive"
+            if [ "$attempt" -eq 1 ]; then
+              if ! curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 \
+                -H "Cache-Control: no-cache" -o "$archive" \
+                "${url}?download-attempt=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${attempt}"; then
+                echo "TruffleHog download attempt ${attempt} failed" >&2
+                continue
+              fi
+            else
+              if ! curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 \
+                -H "Accept: application/octet-stream" \
+                -H "Authorization: Bearer ${GH_TOKEN}" \
+                -o "$archive" \
+                "https://api.github.com/repos/trufflesecurity/trufflehog/releases/assets/${asset_id}"; then
+                echo "TruffleHog download attempt ${attempt} failed" >&2
+                continue
+              fi
+            fi
+            actual_size="$(stat -c %s "$archive")"
+            actual_sha256="$(sha256sum "$archive" | awk '{print $1}')"
+            if [ "$actual_size" = "$expected_size" ] && [ "$actual_sha256" = "$expected_sha256" ]; then
+              verified=1
+              break
+            fi
+            echo "TruffleHog download attempt ${attempt} mismatch: size=${actual_size} sha256=${actual_sha256}" >&2
+          done
+          if [ "$verified" -ne 1 ]; then
+            echo "TruffleHog archive failed size/SHA-256 verification after ${attempt} attempts" >&2
+            exit 1
+          fi
+          echo "${expected_sha256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" trufflehog
           cd "$RUNNER_TEMP/scan-tree"
           "$RUNNER_TEMP/trufflehog" filesystem . --no-verification --no-update \
             --force-skip-binaries --fail --fail-on-scan-errors --log-level=1
+
       - name: Detect-secrets with reviewed allowlist
         run: |
           cd "$RUNNER_TEMP/scan-tree"

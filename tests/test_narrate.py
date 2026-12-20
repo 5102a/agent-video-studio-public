@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import tempfile
 import unittest
 import wave
@@ -148,6 +149,7 @@ class NarrationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "AVS_WINRT_VOICE_ID"):
                 self.build("unknown")
 
+    @unittest.skipUnless(sys.platform == "win32", "WinRT bridge requires Windows")
     @patch("avs.narrate.launch")
     def test_winrt_bridge_receives_configured_voice_id(self, launch):
         output = self.root / "bridge" / "line.wav"
