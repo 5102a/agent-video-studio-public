@@ -62,6 +62,14 @@ def _make_reparse_link(link: Path, target: Path) -> None:
     raise unittest.SkipTest("symlink/junction creation is unavailable on this host")
 
 
+def _remove_reparse_link(link: Path) -> None:
+    """Remove a directory symlink or Windows junction without following it."""
+    if os.name == "nt":
+        os.rmdir(link)
+    else:
+        os.unlink(link)
+
+
 class EstimateBudgetTests(unittest.TestCase):
     def test_typical_1080p_24fps_one_minute_relationships(self) -> None:
         doc = budget.estimate_budget(1920, 1080, 24, 1440)
@@ -915,9 +923,9 @@ class PruneTests(unittest.TestCase):
             self.assertTrue((outside / "victim").is_file())
             self.assertEqual((cache_root / "ownership.json").read_bytes(), manifest_before)
 
-            # Remove the junction with rmdir (does not follow it) and ensure root
-            # itself can never be targeted as a registered directory.
-            os.rmdir(cache_root / "bad")
+            # Remove the link without following it and ensure root itself can
+            # never be targeted as a registered directory.
+            _remove_reparse_link(cache_root / "bad")
             with self.assertRaises(ValueError):
                 budget.register_owner(cache_root, "root-owner", ".", 1)
             self.assertTrue((outside / "victim").is_file())
@@ -934,7 +942,7 @@ class PruneTests(unittest.TestCase):
                 budget.apply_prune(cache_root, "job", 0, confirm=True)
             self.assertTrue((cache_root / "good" / "payload").is_file())
             self.assertTrue((nested_out / "victim2").is_file())
-            os.rmdir(cache_root / "good" / "nested-link")
+            _remove_reparse_link(cache_root / "good" / "nested-link")
 
     def test_prune_orders_largest_first_and_keep_enough_is_noop(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1047,7 +1055,15 @@ class BudgetCliTests(unittest.TestCase):
         self.assertEqual(payload["schema_version"], "avs.budget.v1")
         self.assertIn("python", payload["tool_versions"])
         text = result.stdout.decode("utf-8")
-        self.assertNotIn(str(Path.cwd().anchor), text)
+        if os.name == "nt":
+            self.assertNotIn(str(Path.cwd().anchor), text)
+        else:
+            # The POSIX anchor '/' legitimately appears in the formula
+            # ("B/pixel", divisions); check concrete absolute path prefixes.
+            self.assertNotIn(str(Path.cwd()), text)
+            self.assertNotIn(str(Path.home()), text)
+            for root in ("/home/", "/Users/", "/root/", "/tmp/", "/var/", "/opt/", "/mnt/"):
+                self.assertNotIn(root, text)
         self.assertNotIn("C:/", text)
         self.assertNotIn("E:/", text)
         self.assertNotIn("C:\\", text)

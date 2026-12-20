@@ -6,6 +6,12 @@ project contract may still change.
 
 ## Unreleased
 
+- Made the public CI workflows portable on Linux: refreshed
+  `requirements-lock.txt` with official PyPI SHA-256 hashes for CPython
+  3.11/3.12 win_amd64 and manylinux x86_64 wheels plus source distributions,
+  fixed POSIX symlink/absolute-path/argparse-alias and Windows-only WinRT test
+  assumptions, and hardened the TruffleHog download with bounded retries and
+  fail-closed checksum/size verification.
 - Added reproducible dependency pins (`requirements-lock.txt`), a CycloneDX
   1.5 SBOM with generator/check script, license ledger, FFmpeg assumptions and
   vulnerability-audit records; upgraded the audited Pillow pin to 13.0.0.

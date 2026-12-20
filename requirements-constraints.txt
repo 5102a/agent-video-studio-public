@@ -1,5 +1,5 @@
 # Exact version pins derived from requirements-lock.txt, without wheel hashes.
-# Used where the verified win_amd64/cp312 wheel hashes do not apply.
+# Used for platforms or Python versions not covered by the locked wheel hashes.
 # Note: scipy 1.18.1 requires Python >=3.12; Python 3.11 jobs install ".[art]"
 # only and do not resolve scipy.
 Pillow==13.0.0

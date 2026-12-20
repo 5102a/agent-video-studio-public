@@ -412,7 +412,8 @@ def _mux(doc, paths, movie, hashes, inputs, options, count, *, extra=(), timeout
         options.extend(["-map", f"{count}:s:0", "-c:s", "mov_text"])
     _run("ffmpeg", "-nostdin", "-n", "-xerror", *inputs,
          *options, "-map_metadata", "-1", "-map_chapters", "-1", *extra,
-         "-metadata", "comment=" + _stamp(doc, hashes), "-movflags", "+faststart", movie,
+         "-metadata", "comment=" + _stamp(doc, hashes), "-movie_timescale", "48000",
+         "-movflags", "+faststart", movie,
          timeout=timeout)
 
 
