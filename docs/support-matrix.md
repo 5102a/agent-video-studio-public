@@ -17,7 +17,7 @@ acceptance process and [dependencies](dependencies.md) for exact pin versions.
 | FFmpeg / ffprobe | 6+ with `libx264`, `AAC`, `mov_text` | 9.0-full_build-www.gyan.dev (gcc 16.1.0, GPL build) | 6.x version and other builds NOT-VERIFIED; CI installs Ubuntu `ffmpeg` package |
 | CPython core | Standard library only | Verified | No third-party runtime dependency for v1 planning/rendering/verification |
 | `art` extra | Pillow 13.0.0, numpy 2.4.6 | Verified under lock | Hashed lock covers CPython 3.11/3.12 win_amd64 and manylinux x86_64 wheels plus sdists; other platforms use constraints |
-| `dusk` extra | Pillow, numpy, scipy 1.18.1, opencv-python-headless 5.0.0.93 | Verified under lock | See bundled third-party notices in wheel metadata and [dependencies](dependencies.md) |
+| `dusk` extra | Pillow, numpy, scipy 1.18.1, opencv-python-headless 5.1.0.95 | Verified under lock | See bundled third-party notices in wheel metadata and [dependencies](dependencies.md) |
 | GPU / hosted services | Not required | Verified | Core, tests and rendering use local CPU tools only |
 | Local workbench | Loopback, single trusted user | Verified by tests | No remote authentication or multi-tenant isolation |
 

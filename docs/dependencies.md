@@ -10,7 +10,7 @@ The core package has no third-party runtime dependencies
 user and are never vendored:
 
 - `art`: `Pillow>=10.1`, `numpy>=1.26`
-- `dusk`: `art` plus `scipy>=1.11`, `opencv-python-headless>=4.9`
+- `dusk`: `art` plus `scipy>=1.11`, `opencv-python-headless>=5.1.0.95`
 
 Exact pins and the transitive closure are in:
 
@@ -36,7 +36,7 @@ Python versions.
 | Pillow | 13.0.0 | `art`, `dusk` | `MIT-CMU` | Version 13.0.0 selected after the audit below; wheel carries full notices in `dist-info/licenses` |
 | numpy | 2.4.6 | `art`, `dusk` | `BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0` | Bundles OpenBLAS and GCC runtime libraries; notices in wheel metadata include `GPL-3.0-or-later WITH GCC-exception-3.1` for the GCC runtime |
 | scipy | 1.18.1 | `dusk` | `BSD-3-Clause` (metadata license text) | Requires Python >= 3.12 (from PyPI metadata). Wheel bundles OpenBLAS/LAPACK and GCC runtime notices, including libgfortran's GCC Runtime Library Exception |
-| opencv-python-headless | 5.0.0.93 | `dusk` | `Apache-2.0` | Wheel carries `cv2/LICENSE-3RD-PARTY.txt` with bundled component licenses that must be preserved on redistribution |
+| opencv-python-headless | 5.1.0.95 | `dusk` | `Apache-2.0` | Wheel carries `cv2/LICENSE-3RD-PARTY.txt` with bundled component licenses that must be preserved on redistribution |
 
 ### Transitive dependencies
 
@@ -60,10 +60,14 @@ remains PENDING-USER in [governance](governance.md).
 - Command: `python -m pip_audit -r requirements-lock.txt --format json --progress-spinner off`
 - First run against the initial pin `Pillow==12.3.0` exited `1`: 42 advisories
   were reported for Pillow 12.3.0 (fix version 13.0.0); numpy 2.4.6, scipy
-  1.18.1 and opencv-python-headless 5.0.0.93 reported 0 advisories.
+  1.18.1 and the then-pinned opencv-python-headless 5.0.0.93 reported 0
+  advisories.
 - Remediation: updated the lock/constraints/ledger to `Pillow==13.0.0`
   (`MIT-CMU`, wheel hash recorded) and re-ran the same command at
   2026-12-20T06:45:48Z; it exited `0` with "No known vulnerabilities found".
+- The opencv-python-headless pin was then updated to `5.1.0.95`; the
+  `dependency-audit` CI job runs the same `pip-audit` 2.10.1 command against
+  `requirements-lock.txt` with `--strict` and passed on 2026-12-20 UTC.
 - Both JSON outputs and stderr are retained in the repository-external
   evidence directory. Advisories change over time: re-run the audit before
   each release and record the date and tool version.
