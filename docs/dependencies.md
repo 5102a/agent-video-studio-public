@@ -47,11 +47,13 @@ Python versions.
 - `opencv-python-headless` requires `numpy>=2` on Python >= 3.9.
 
 Therefore the closed runtime set for `art` + `dusk` is exactly these four
-packages. Build-time tooling (`setuptools>=68` from `pyproject.toml`) is not a
-runtime dependency; the local build/audit used setuptools 78.1.0, pip 26.2.1
-and `build` 1.6.1 executed from a repository-external tool directory. Formal
-license review or exception sign-off for distribution is **not** claimed and
-remains PENDING-USER in [governance](governance.md).
+packages. Build-time tooling (`setuptools>=84.2.1` from `pyproject.toml`) is
+not a runtime dependency; the lock/audit environment used setuptools 78.1.0,
+pip 26.2.1 and `build` 1.6.1 executed from a repository-external tool
+directory, and an isolated build after raising the floor resolved
+setuptools 84.2.1. Formal license review or exception sign-off for
+distribution is **not** claimed and remains PENDING-USER in
+[governance](governance.md).
 
 ## Vulnerability scan record
 
