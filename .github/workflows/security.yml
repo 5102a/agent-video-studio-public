@@ -47,7 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           url="https://github.com/trufflesecurity/trufflehog/releases/download/v3.100.2/trufflehog_3.100.2_linux_amd64.tar.gz"
-          expected_sha256="95768c11ecada399e88df145e9ea00fee3a83f373a63498892b492b168b06ee6"
+          expected_sha256="95768c11ecada399e88df145e9ea00fee3a83f473a63498892b492b168b06ee6"
           expected_size="36866234"
           archive="$RUNNER_TEMP/trufflehog.tar.gz"
           asset_id="$(gh api repos/trufflesecurity/trufflehog/releases/tags/v3.100.2 \
