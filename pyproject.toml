@@ -15,7 +15,7 @@ dependencies = []
 
 [project.optional-dependencies]
 art = ["Pillow>=10.1", "numpy>=1.26"]
-dusk = ["Pillow>=10.1", "numpy>=1.26", "scipy>=1.11", "opencv-python-headless>=4.9"]
+dusk = ["Pillow>=10.1", "numpy>=1.26", "scipy>=1.11", "opencv-python-headless>=5.1.0.95"]
 
 [project.scripts]
 avs = "avs.__main__:main"
