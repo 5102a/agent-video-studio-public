@@ -452,6 +452,14 @@
           "exit_code": { "const": 0 },
           "input_job_sha256": { "type": "string" },
           "timeline_sha256": { "type": "string" },
+          "errors": {
+            "not": {
+              "contains": {
+                "required": ["severity"],
+                "properties": { "severity": { "const": "blocker" } }
+              }
+            }
+          },
           "artifacts": {
             "minItems": 1,
             "contains": {
@@ -493,6 +501,17 @@
         "properties": {
           "exit_code": { "const": 2 },
           "next_action": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["render_mode"],
+        "properties": { "render_mode": { "const": "code_motion" } }
+      },
+      "then": {
+        "properties": {
+          "paid": { "const": false }
         }
       }
     }

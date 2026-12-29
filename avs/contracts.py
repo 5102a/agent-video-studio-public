@@ -1736,6 +1736,8 @@ def validate_render_artifact_receipt(doc: Any) -> dict[str, Any]:
         errors.append(f"render_mode: expected one of {sorted(RENDER_MODES)}")
     if type(doc.get("paid")) is not bool:
         errors.append("paid: expected boolean")
+    elif doc.get("render_mode") == "code_motion" and doc.get("paid") is True:
+        errors.append("paid: render_mode=='code_motion' requires paid=false")
 
     status = doc.get("status")
     if status not in RECEIPT_STATUS_EXIT:
@@ -2158,6 +2160,10 @@ def validate_render_artifact_receipt(doc: Any) -> dict[str, Any]:
             errors.append("status=='ok': input_job_sha256 must be non-null")
         if type(doc.get("timeline_sha256")) is not str:
             errors.append("status=='ok': timeline_sha256 must be non-null")
+        if type(err_list) is list and any(
+            isinstance(item, dict) and item.get("severity") == "blocker" for item in err_list
+        ):
+            errors.append("status=='ok': errors must not contain severity=='blocker'")
         if "final_mv" not in artifact_roles:
             errors.append("status=='ok': artifacts must include role='final_mv'")
         if mp is None:

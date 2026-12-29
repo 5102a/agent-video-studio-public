@@ -464,6 +464,23 @@ def _finish_encoder(proc: subprocess.Popen[bytes], stderr_file: Any, label: str)
             proc.wait()
 
 
+def _save_preview_image(image: Image.Image, target_path: Path, *, quality: int) -> None:
+    """Save preview thumbnail or contact sheet using the true format of its file suffix."""
+    suffix = target_path.suffix.lower()
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    if suffix == ".png":
+        image.save(target_path, format="PNG")
+    elif suffix in (".jpg", ".jpeg"):
+        image.save(target_path, format="JPEG", quality=quality)
+    elif suffix == ".webp":
+        image.save(target_path, format="WEBP", quality=quality)
+    else:
+        raise ContractError(
+            f"unsupported preview image suffix: {suffix!r}",
+            code="unsupported_preview_format",
+        )
+
+
 def _write_preview_images(
     *,
     thumb_frame: np.ndarray,
@@ -479,8 +496,7 @@ def _write_preview_images(
     thumb_img = Image.fromarray(thumb_frame, mode="RGB").resize(
         (thumb_w, thumb_h), Image.Resampling.BILINEAR
     )
-    thumb_path.parent.mkdir(parents=True, exist_ok=True)
-    thumb_img.save(thumb_path, format="JPEG", quality=88)
+    _save_preview_image(thumb_img, thumb_path, quality=88)
 
     # Contact sheet grid (up to 16 sampled shots)
     if not sheet_samples:
@@ -501,8 +517,7 @@ def _write_preview_images(
         sheet.paste(tile, (x, y))
         draw.rectangle((x, y, x + min(tile_w, 110), y + 20), fill=(10, 12, 18))
         draw.text((x + 6, y + 4), label[:14], fill=(235, 240, 250))
-    sheet_path.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(sheet_path, format="JPEG", quality=86)
+    _save_preview_image(sheet, sheet_path, quality=86)
 
 
 def _probe_audio_stream_spec(audio_path: Path) -> tuple[int, int]:
@@ -928,8 +943,8 @@ def hybrid_render(
         temp_dir = Path(tempfile.mkdtemp(prefix=".avs_hybrid_tmp_", dir=str(root)))
         stage_final = temp_dir / "final_mv.mp4"
         stage_clean = temp_dir / "clean_mv.mp4" if clean_out_path is not None else None
-        stage_thumb = temp_dir / "preview_thumbnail.jpg"
-        stage_sheet = temp_dir / "contact_sheet.jpg"
+        stage_thumb = temp_dir / f"preview_thumbnail{thumb_out_path.suffix.lower()}"
+        stage_sheet = temp_dir / f"contact_sheet{sheet_out_path.suffix.lower()}"
 
         # Pre-decode any prerendered_clip shots
         decoded_clips: dict[str, list[np.ndarray]] = {}
