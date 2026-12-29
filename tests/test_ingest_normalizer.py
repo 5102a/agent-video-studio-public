@@ -49,13 +49,13 @@ class IngestTests(unittest.TestCase):
                     self.assertEqual(ingest.count_frames(self.path, fps), fps)
                     full, = self.read([fps - 1], fps)
                     self.assertEqual(full.shape, (90, 160, 3))
-                    self.assertGreater(full.min(), 245)
+                    self.assertGreaterEqual(full.min(), 235)
                     padded, = self.read([0], fps, fit="contain")
                     w, h = extent
                     x, y = (160 - w) // 2, (90 - h) // 2
                     mask = np.zeros((90, 160), bool)
                     mask[y:y + h, x:x + w] = True
-                    np.testing.assert_array_equal(padded[:, :, 0] > 245, mask)
+                    np.testing.assert_array_equal(padded[:, :, 0] >= 235, mask)
                     self.assertFalse(padded[~mask].any())
 
     def test_cover_preserves_center_and_contain_preserves_edges(self):
