@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import wave
 from collections import Counter
 from fractions import Fraction
 from pathlib import Path
@@ -27,8 +28,11 @@ from PIL import Image, ImageDraw
 
 from . import budget, media
 from .contracts import (
+    MAX_TIMELINE_BYTES,
+    TEMPLATE_VERSIONS,
     ContractError,
     atomic_write_json,
+    effective_lyrics_overlay,
     load_contract_json,
     resolve_workspace_relpath,
     sha256_file,
@@ -501,6 +505,48 @@ def _write_preview_images(
     sheet.save(sheet_path, format="JPEG", quality=86)
 
 
+def _probe_audio_stream_spec(audio_path: Path) -> tuple[int, int]:
+    """Return ``(sample_rate_hz, total_samples)`` of a local workspace audio file."""
+    if audio_path.suffix.lower() == ".wav":
+        try:
+            with wave.open(str(audio_path), "rb") as wav:
+                return int(wav.getframerate()), int(wav.getnframes())
+        except (wave.Error, OSError) as exc:
+            raise ContractError(
+                f"unreadable WAV input {audio_path.name}: {exc}",
+                code="audio_probe_failed",
+            ) from exc
+    info = json.loads(
+        media._run(
+            "ffprobe",
+            "-protocol_whitelist",
+            "file",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=sample_rate,duration_ts,nb_frames,duration",
+            "-of",
+            "json",
+            str(audio_path),
+        )
+    )
+    streams = info.get("streams") or []
+    if not streams:
+        raise ContractError(f"audio input {audio_path.name} has no audio stream", code="audio_probe_failed")
+    s0 = streams[0]
+    sr_raw = s0.get("sample_rate")
+    if not sr_raw or not str(sr_raw).isdigit():
+        raise ContractError(f"unable to read sample_rate for {audio_path.name}", code="audio_probe_failed")
+    sr = int(sr_raw)
+    if s0.get("duration_ts") is not None and str(s0["duration_ts"]).isdigit():
+        total_samples = int(s0["duration_ts"])
+    elif s0.get("duration") is not None:
+        total_samples = int(round(float(s0["duration"]) * sr))
+    else:
+        raise ContractError(f"unable to read sample count for {audio_path.name}", code="audio_probe_failed")
+    return sr, total_samples
+
+
 def _safe_meta_from_raw(raw_job: Any) -> dict[str, Any]:
     job_id = "unknown"
     project_id = "unknown"
@@ -622,6 +668,35 @@ def hybrid_render(
                 next_action="set_paid_false",
             )
 
+        # Fail-closed P1-1 check: code_motion forbids prerendered_clip
+        if (
+            isinstance(raw_job, dict)
+            and raw_job.get("render_mode") == "code_motion"
+            and isinstance(raw_job.get("shots"), list)
+        ):
+            for shot in raw_job["shots"]:
+                if isinstance(shot, dict) and shot.get("kind") == "prerendered_clip":
+                    return _emit_failure(
+                        "code_motion_forbids_prerendered_clip",
+                        f"Shot {shot.get('shot_id', '?')} uses kind='prerendered_clip' "
+                        "which is forbidden when render_mode=='code_motion'.",
+                        next_action="switch_to_template_or_hybrid_composite",
+                    )
+
+        # Fail-closed P2-5 check: template_version must match registered template version
+        if isinstance(raw_job, dict) and isinstance(raw_job.get("shots"), list):
+            for shot in raw_job["shots"]:
+                if isinstance(shot, dict) and shot.get("kind") == "template":
+                    tid = shot.get("template_id")
+                    tv = shot.get("template_version")
+                    if tid in TEMPLATE_VERSIONS and tv != TEMPLATE_VERSIONS[tid]:
+                        return _emit_failure(
+                            "unsupported_template_version",
+                            f"Shot {shot.get('shot_id', '?')} requests template {tid}@{tv!r}, "
+                            f"but registered version is {TEMPLATE_VERSIONS[tid]!r}.",
+                            next_action="pin_supported_template_version",
+                        )
+
         job_check = validate_hybrid_render_job(raw_job, allow_paid=False)
         if not job_check["ok"]:
             return _emit_failure(
@@ -630,9 +705,10 @@ def hybrid_render(
                 next_action="fix_job_contract",
             )
         job: dict[str, Any] = raw_job
+        lyrics_spec = effective_lyrics_overlay(job)
 
         # Fail-closed lyrics backend probe early (e.g. libass_unavailable)
-        require_lyrics_backend(job["lyrics_overlay"]["mode"])
+        require_lyrics_backend(lyrics_spec["mode"])
 
         # Resolve and hash-verify inputs: audio + music_timeline
         audio_in = job["inputs"]["audio"]
@@ -656,7 +732,7 @@ def hybrid_render(
         tl_path = resolve_workspace_relpath(
             root, tl_in["relpath"], must_exist=True, expect_file=True, extensions=(".json",)
         )
-        timeline, actual_tl_sha = load_contract_json(tl_path)
+        timeline, actual_tl_sha = load_contract_json(tl_path, max_bytes=MAX_TIMELINE_BYTES)
         timeline_sha = actual_tl_sha
         if actual_tl_sha != tl_in["sha256"]:
             return _emit_failure(
@@ -671,6 +747,31 @@ def hybrid_render(
             return _emit_failure(
                 "timeline_validation_failed",
                 "Invalid music_timeline.v1: " + "; ".join(tl_check["errors"][:5]),
+                next_action="regenerate_music_timeline",
+            )
+
+        # P1-2: Cross-bind 48 kHz master audio to music_timeline.audio
+        expected_norm_sha = str(timeline["audio"]["normalized_sha256"])
+        if actual_audio_sha != expected_norm_sha:
+            return _emit_failure(
+                "audio_timeline_mismatch",
+                "inputs.audio.sha256 does not match music_timeline.audio.normalized_sha256; "
+                "re-run music-analyze or reference the normalized 48 kHz WAV.",
+                next_action="use_normalized_timeline_audio",
+            )
+        actual_sr, actual_samples = _probe_audio_stream_spec(audio_path)
+        if actual_sr != 48000:
+            return _emit_failure(
+                "audio_sample_rate_mismatch",
+                f"inputs.audio sample rate is {actual_sr} Hz, expected 48000 Hz.",
+                next_action="normalize_audio_to_48khz",
+            )
+        expected_samples = int(timeline["audio"]["total_samples"])
+        if actual_samples != expected_samples:
+            return _emit_failure(
+                "audio_sample_count_mismatch",
+                f"inputs.audio has {actual_samples} samples, expected "
+                f"music_timeline.audio.total_samples={expected_samples}.",
                 next_action="regenerate_music_timeline",
             )
 
@@ -770,8 +871,8 @@ def hybrid_render(
 
         # Prepare lyrics overlay engine & safe margin pre-evaluation
         custom_font_path: Path | None = None
-        if job["lyrics_overlay"].get("font_family") == "CustomAssetFont":
-            faid = job["lyrics_overlay"].get("font_asset_id")
+        if lyrics_spec.get("font_family") == "CustomAssetFont":
+            faid = lyrics_spec.get("font_asset_id")
             if faid not in asset_paths:
                 return _emit_failure(
                     "font_asset_missing",
@@ -785,14 +886,14 @@ def hybrid_render(
             height=height,
             fps=fps,
             lyrics_lines=timeline.get("lyrics", {}).get("lines") or [],
-            overlay_spec=job["lyrics_overlay"],
+            overlay_spec=lyrics_spec,
             custom_font_path=custom_font_path,
         )
         lyric_safe_margin = lyrics_engine.evaluate_safe_margins()
 
         # Shared CJK font path for typo.* templates
         typo_font_path_obj, _, _ = resolve_font_spec(
-            str(job["lyrics_overlay"].get("font_family", "PingFang SC")),
+            str(lyrics_spec.get("font_family", "PingFang SC")),
             custom_font_path=custom_font_path,
         )
         typo_font_path = str(typo_font_path_obj) if typo_font_path_obj else None

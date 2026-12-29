@@ -27,7 +27,8 @@ from typing import Any
 
 from .receipt import is_safe_relative_path, load_json_file, loads_strict_json
 
-MAX_CONTRACT_BYTES = 1024 * 1024  # 1 MiB
+MAX_CONTRACT_BYTES = 1024 * 1024  # 1 MiB (jobs, receipts, schemas)
+MAX_TIMELINE_BYTES = 16 * 1024 * 1024  # 16 MiB (long-form music_timeline.v1)
 SCHEMAS_DIR = Path(__file__).resolve().parent / "schemas"
 
 MUSIC_TIMELINE_SCHEMA_VERSION = "music_timeline.v1"
@@ -85,6 +86,37 @@ TEMPLATE_ALLOWLIST: tuple[str, ...] = (
     "plate.ken_burns_image",
 )
 TEMPLATE_ALLOWLIST_SET: frozenset[str] = frozenset(TEMPLATE_ALLOWLIST)
+TEMPLATE_VERSIONS: dict[str, str] = {tid: "1.0.0" for tid in TEMPLATE_ALLOWLIST}
+DEFAULT_LYRICS_OVERLAY: dict[str, Any] = {
+    "mode": "overlay_layer",
+    "font_family": "PingFang SC",
+    "font_asset_id": None,
+    "font_size_px": 44,
+    "safe_margin_ratio": {"horizontal": 0.08, "vertical": 0.08},
+    "position": "bottom_center",
+    "colors": {
+        "primary_hex": "#FFFFFF",
+        "secondary_hex": "#D2E4FF",
+        "outline_hex": "#0B1020",
+        "outline_width_px": 3.0,
+        "shadow_opacity": 0.65,
+    },
+    "animation": "fade",
+    "bilingual_layout": "stacked_below",
+    "translation_scale": 0.72,
+}
+
+
+def effective_lyrics_overlay(job: dict[str, Any]) -> dict[str, Any]:
+    """Return job's ``lyrics_overlay`` or the frozen default ``overlay_layer`` config."""
+    lo = job.get("lyrics_overlay")
+    if isinstance(lo, dict):
+        return lo
+    return {
+        **DEFAULT_LYRICS_OVERLAY,
+        "safe_margin_ratio": dict(DEFAULT_LYRICS_OVERLAY["safe_margin_ratio"]),
+        "colors": dict(DEFAULT_LYRICS_OVERLAY["colors"]),
+    }
 TRANSITION_KINDS: frozenset[str] = frozenset({"cut", "dissolve", "fade_black", "ink", "mist"})
 AUDIO_REACTIVE_SOURCES: frozenset[str] = frozenset(
     {"rms", "onset", "beat_pulse", "low", "mid", "high"}
@@ -195,22 +227,24 @@ def _is_reparse_or_symlink(path: Path) -> bool:
     return bool(attrs & _REPARSE_ATTR)
 
 
-def validate_workspace_root(workspace: str | Path) -> Path:
-    """Validate and resolve a workspace root directory, rejecting user symlinks."""
-    raw = Path(workspace)
-    if not raw.is_absolute():
-        raw = raw.resolve(strict=False)
-    parts = raw.parts
+def _check_lexical_path_chain(path: Path) -> Path:
+    """Walk every prefix of an absolute path using lstat without resolving symlinks first."""
+    parts = path.parts
     if not parts:
         raise ContractError("workspace path is empty", code="invalid_workspace")
     current = Path(parts[0])
     for part in parts[1:]:
+        if part == ".":
+            continue
+        if part == "..":
+            current = current.parent
+            continue
         current = current / part
         try:
             info = os.lstat(current)
         except FileNotFoundError as exc:
             raise ContractError(
-                f"workspace does not exist: {raw.name}", code="workspace_missing"
+                f"workspace does not exist: {path.name}", code="workspace_missing"
             ) from exc
         except OSError as exc:
             raise ContractError(
@@ -223,9 +257,77 @@ def validate_workspace_root(workspace: str | Path) -> Path:
                     code="unsafe_workspace_symlink",
                 )
             info = os.stat(current)
-        if current == raw and not stat.S_ISDIR(info.st_mode):
-            raise ContractError("workspace must be a directory", code="invalid_workspace")
-    resolved = raw.resolve(strict=True)
+        _ = info
+    return current
+
+
+def validate_workspace_root(workspace: str | Path) -> Path:
+    """Validate and resolve a workspace root directory, rejecting any user symlink.
+
+    Lexically absolutizes relative paths (via ``os.getcwd()`` / raw segments)
+    BEFORE calling ``.resolve()``, so relative root symlinks like ``./ws_link``
+    or ``sub/../ws_link`` are caught with ``unsafe_workspace_symlink``.
+    """
+    raw_str = os.fspath(workspace)
+    if not isinstance(raw_str, str) or not raw_str.strip():
+        raise ContractError("workspace path is empty", code="invalid_workspace")
+    raw = Path(raw_str)
+    if raw.is_absolute():
+        checked = _check_lexical_path_chain(raw)
+        lexical_abs = Path(os.path.abspath(raw_str))
+    else:
+        cwd = Path(os.getcwd())
+        _check_lexical_path_chain(cwd)
+        # Walk every raw segment from cwd before collapsing '..' so intermediate symlinks
+        # (e.g. 'sub/../ws_link' or './ws_link') are inspected via lstat.
+        current = cwd
+        for part in raw.parts:
+            if part == ".":
+                continue
+            if part == "..":
+                current = current.parent
+                continue
+            current = current / part
+            try:
+                os.lstat(current)
+            except FileNotFoundError as exc:
+                raise ContractError(
+                    f"workspace does not exist: {raw.name}", code="workspace_missing"
+                ) from exc
+            except OSError as exc:
+                raise ContractError(
+                    f"workspace cannot be inspected: {exc.strerror}", code="invalid_workspace"
+                ) from exc
+            if _is_reparse_or_symlink(current) and not _is_macos_system_alias(current):
+                raise ContractError(
+                    f"workspace path contains symlink/reparse point: {part}",
+                    code="unsafe_workspace_symlink",
+                )
+        checked = current
+        lexical_abs = Path(os.path.abspath(raw_str))
+
+    # Also verify the final normalized lexical absolute path chain
+    _check_lexical_path_chain(lexical_abs)
+    try:
+        final_info = os.lstat(checked)
+        if _is_reparse_or_symlink(checked):
+            if not _is_macos_system_alias(checked):
+                raise ContractError(
+                    f"workspace path contains symlink/reparse point: {checked.name}",
+                    code="unsafe_workspace_symlink",
+                )
+            final_info = os.stat(checked)
+    except FileNotFoundError as exc:
+        raise ContractError(
+            f"workspace does not exist: {raw.name}", code="workspace_missing"
+        ) from exc
+    except OSError as exc:
+        raise ContractError(
+            f"workspace cannot be inspected: {exc.strerror}", code="invalid_workspace"
+        ) from exc
+    if not stat.S_ISDIR(final_info.st_mode):
+        raise ContractError("workspace must be a directory", code="invalid_workspace")
+    resolved = checked.resolve(strict=True)
     if not resolved.is_dir():
         raise ContractError("workspace must be a directory", code="invalid_workspace")
     return resolved
@@ -263,7 +365,7 @@ def resolve_workspace_relpath(
         raise ContractError(
             f"unsafe or malformed relative path: {relpath!r}", code="unsafe_path"
         )
-    root = workspace_root.resolve(strict=True)
+    root = validate_workspace_root(workspace_root)
     current = root
     segments = relpath.split("/")
     for index, seg in enumerate(segments):
@@ -1049,10 +1151,9 @@ def validate_hybrid_render_job(doc: Any, *, allow_paid: bool = False) -> dict[st
             "output_spec",
             "assets",
             "shots",
-            "lyrics_overlay",
             "qa_policy",
         },
-        {"created_at"},
+        {"created_at", "lyrics_overlay"},
         errors,
     ):
         return {"ok": False, "errors": errors}
@@ -1065,13 +1166,16 @@ def validate_hybrid_render_job(doc: Any, *, allow_paid: bool = False) -> dict[st
     ikey = doc.get("idempotency_key")
     if type(ikey) is not str or not _IDEMPOTENCY_KEY_RE.fullmatch(ikey):
         errors.append("idempotency_key: invalid format")
-    if doc.get("render_mode") not in RENDER_MODES:
+    render_mode = doc.get("render_mode")
+    if render_mode not in RENDER_MODES:
         errors.append(f"render_mode: expected one of {sorted(RENDER_MODES)}")
     paid = doc.get("paid")
     if type(paid) is not bool:
         errors.append("paid: expected boolean")
     elif paid and not allow_paid:
         errors.append("paid: Phase 1 offline kernel forbids paid=true (paid_mode_forbidden)")
+    elif paid and render_mode == "code_motion":
+        errors.append("paid: render_mode=='code_motion' requires paid=false")
     if "created_at" in doc and not _is_iso_dt(doc["created_at"]):
         errors.append("created_at: expected timezone-aware ISO-8601 datetime")
 
@@ -1263,6 +1367,11 @@ def validate_hybrid_render_job(doc: Any, *, allow_paid: bool = False) -> dict[st
                     tv = shot.get("template_version")
                     if type(tv) is not str or not _SEMVER_RE.fullmatch(tv):
                         errors.append(f"{w}.template_version: expected semver string")
+                    elif tid in TEMPLATE_VERSIONS and tv != TEMPLATE_VERSIONS[tid]:
+                        errors.append(
+                            f"{w}.template_version: unsupported_template_version {tv!r} "
+                            f"for {tid} (expected {TEMPLATE_VERSIONS[tid]!r})"
+                        )
                     params = shot.get("params")
                     if _check_obj(
                         params,
@@ -1344,6 +1453,11 @@ def validate_hybrid_render_job(doc: Any, *, allow_paid: bool = False) -> dict[st
                                 if type(tv_s) is not str or not _PLAIN_TEXT_RE.fullmatch(tv_s):
                                     errors.append(f"{w}.params.{txt_field}: invalid plain text")
             elif kind == "prerendered_clip":
+                if render_mode == "code_motion":
+                    errors.append(
+                        f"{w}.kind: code_motion_forbids_prerendered_clip "
+                        "(render_mode=='code_motion' allows only kind=='template')"
+                    )
                 if _check_obj(
                     shot,
                     w,
@@ -1419,102 +1533,103 @@ def validate_hybrid_render_job(doc: Any, *, allow_paid: bool = False) -> dict[st
                 if type(intent) is not str or not _PLAIN_TEXT_RE.fullmatch(intent):
                     errors.append(f"{w}.intent: invalid plain text")
 
-    # lyrics_overlay
-    lo = doc.get("lyrics_overlay")
-    if _check_obj(
-        lo,
-        "lyrics_overlay",
-        {"mode"},
-        {
-            "font_family",
-            "font_asset_id",
-            "font_size_px",
-            "safe_margin_ratio",
-            "position",
-            "colors",
-            "animation",
-            "bilingual_layout",
-            "translation_scale",
-        },
-        errors,
-    ):
-        mode = lo.get("mode")
-        if mode not in LYRIC_MODES:
-            errors.append(f"lyrics_overlay.mode: expected one of {sorted(LYRIC_MODES)}")
-        if mode in ("overlay_layer", "ass_burnin"):
-            for req in (
+    # lyrics_overlay (optional; omitting defaults to overlay_layer at render time)
+    if "lyrics_overlay" in doc:
+        lo = doc.get("lyrics_overlay")
+        if _check_obj(
+            lo,
+            "lyrics_overlay",
+            {"mode"},
+            {
                 "font_family",
+                "font_asset_id",
                 "font_size_px",
                 "safe_margin_ratio",
                 "position",
                 "colors",
                 "animation",
                 "bilingual_layout",
-            ):
-                if req not in lo:
-                    errors.append(f"lyrics_overlay.{req}: required when mode != 'none'")
-        if "font_family" in lo:
-            ff = lo["font_family"]
-            if ff not in LYRIC_FONT_FAMILIES:
-                errors.append(f"lyrics_overlay.font_family: unsupported family {ff!r}")
-            if ff == "CustomAssetFont":
-                faid = lo.get("font_asset_id")
-                if type(faid) is not str or asset_kinds.get(faid) != "font":
-                    errors.append(
-                        "lyrics_overlay.font_asset_id: must reference declared font asset"
-                    )
-        if "font_asset_id" in lo and lo["font_asset_id"] is not None:
-            _check_safe_id(lo["font_asset_id"], "lyrics_overlay.font_asset_id", errors)
-        if "font_size_px" in lo:
-            _check_int_range(lo["font_size_px"], "lyrics_overlay.font_size_px", 16, 160, errors)
-        if "safe_margin_ratio" in lo:
-            smr = lo["safe_margin_ratio"]
-            if _check_obj(
-                smr, "lyrics_overlay.safe_margin_ratio", {"horizontal", "vertical"}, set(), errors
-            ):
-                _check_num_range(
-                    smr.get("horizontal"), "lyrics_overlay.safe_margin_ratio.horizontal", 0.05, 0.25, errors
-                )
-                _check_num_range(
-                    smr.get("vertical"), "lyrics_overlay.safe_margin_ratio.vertical", 0.05, 0.25, errors
-                )
-        if "position" in lo and lo["position"] not in LYRIC_POSITIONS:
-            errors.append("lyrics_overlay.position: invalid position")
-        if "colors" in lo:
-            cols = lo["colors"]
-            if _check_obj(
-                cols,
-                "lyrics_overlay.colors",
-                {"primary_hex", "secondary_hex", "outline_hex", "outline_width_px"},
-                {"shadow_opacity"},
-                errors,
-            ):
-                for cf in ("primary_hex", "secondary_hex", "outline_hex"):
-                    if type(cols.get(cf)) is not str or not _HEX_COLOR_RE.fullmatch(cols[cf]):
-                        errors.append(f"lyrics_overlay.colors.{cf}: invalid hex color")
-                _check_num_range(
-                    cols.get("outline_width_px"),
-                    "lyrics_overlay.colors.outline_width_px",
-                    0.0,
-                    12.0,
-                    errors,
-                )
-                if "shadow_opacity" in cols:
+                "translation_scale",
+            },
+            errors,
+        ):
+            mode = lo.get("mode")
+            if mode not in LYRIC_MODES:
+                errors.append(f"lyrics_overlay.mode: expected one of {sorted(LYRIC_MODES)}")
+            if mode in ("overlay_layer", "ass_burnin"):
+                for req in (
+                    "font_family",
+                    "font_size_px",
+                    "safe_margin_ratio",
+                    "position",
+                    "colors",
+                    "animation",
+                    "bilingual_layout",
+                ):
+                    if req not in lo:
+                        errors.append(f"lyrics_overlay.{req}: required when mode != 'none'")
+            if "font_family" in lo:
+                ff = lo["font_family"]
+                if ff not in LYRIC_FONT_FAMILIES:
+                    errors.append(f"lyrics_overlay.font_family: unsupported family {ff!r}")
+                if ff == "CustomAssetFont":
+                    faid = lo.get("font_asset_id")
+                    if type(faid) is not str or asset_kinds.get(faid) != "font":
+                        errors.append(
+                            "lyrics_overlay.font_asset_id: must reference declared font asset"
+                        )
+            if "font_asset_id" in lo and lo["font_asset_id"] is not None:
+                _check_safe_id(lo["font_asset_id"], "lyrics_overlay.font_asset_id", errors)
+            if "font_size_px" in lo:
+                _check_int_range(lo["font_size_px"], "lyrics_overlay.font_size_px", 16, 160, errors)
+            if "safe_margin_ratio" in lo:
+                smr = lo["safe_margin_ratio"]
+                if _check_obj(
+                    smr, "lyrics_overlay.safe_margin_ratio", {"horizontal", "vertical"}, set(), errors
+                ):
                     _check_num_range(
-                        cols["shadow_opacity"],
-                        "lyrics_overlay.colors.shadow_opacity",
+                        smr.get("horizontal"), "lyrics_overlay.safe_margin_ratio.horizontal", 0.05, 0.25, errors
+                    )
+                    _check_num_range(
+                        smr.get("vertical"), "lyrics_overlay.safe_margin_ratio.vertical", 0.05, 0.25, errors
+                    )
+            if "position" in lo and lo["position"] not in LYRIC_POSITIONS:
+                errors.append("lyrics_overlay.position: invalid position")
+            if "colors" in lo:
+                cols = lo["colors"]
+                if _check_obj(
+                    cols,
+                    "lyrics_overlay.colors",
+                    {"primary_hex", "secondary_hex", "outline_hex", "outline_width_px"},
+                    {"shadow_opacity"},
+                    errors,
+                ):
+                    for cf in ("primary_hex", "secondary_hex", "outline_hex"):
+                        if type(cols.get(cf)) is not str or not _HEX_COLOR_RE.fullmatch(cols[cf]):
+                            errors.append(f"lyrics_overlay.colors.{cf}: invalid hex color")
+                    _check_num_range(
+                        cols.get("outline_width_px"),
+                        "lyrics_overlay.colors.outline_width_px",
                         0.0,
-                        1.0,
+                        12.0,
                         errors,
                     )
-        if "animation" in lo and lo["animation"] not in LYRIC_ANIMATIONS:
-            errors.append("lyrics_overlay.animation: invalid animation")
-        if "bilingual_layout" in lo and lo["bilingual_layout"] not in BILINGUAL_LAYOUTS:
-            errors.append("lyrics_overlay.bilingual_layout: invalid layout")
-        if "translation_scale" in lo:
-            _check_num_range(
-                lo["translation_scale"], "lyrics_overlay.translation_scale", 0.5, 1.0, errors
-            )
+                    if "shadow_opacity" in cols:
+                        _check_num_range(
+                            cols["shadow_opacity"],
+                            "lyrics_overlay.colors.shadow_opacity",
+                            0.0,
+                            1.0,
+                            errors,
+                        )
+            if "animation" in lo and lo["animation"] not in LYRIC_ANIMATIONS:
+                errors.append("lyrics_overlay.animation: invalid animation")
+            if "bilingual_layout" in lo and lo["bilingual_layout"] not in BILINGUAL_LAYOUTS:
+                errors.append("lyrics_overlay.bilingual_layout: invalid layout")
+            if "translation_scale" in lo:
+                _check_num_range(
+                    lo["translation_scale"], "lyrics_overlay.translation_scale", 0.5, 1.0, errors
+                )
 
     # qa_policy
     qp = doc.get("qa_policy")

@@ -230,6 +230,27 @@ def _resample_curve_to_grid(
     return out
 
 
+def _isolated_numba_cache_dir() -> Path:
+    """Derive a per-environment Numba cache dir to prevent stale ABI collisions."""
+    import importlib.metadata
+    import platform
+
+    try:
+        numba_ver = importlib.metadata.version("numba")
+    except importlib.metadata.PackageNotFoundError:
+        numba_ver = "unknown"
+    try:
+        llvmlite_ver = importlib.metadata.version("llvmlite")
+    except importlib.metadata.PackageNotFoundError:
+        llvmlite_ver = "unknown"
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    sig = f"{uid}:{sys.executable}:{platform.python_version()}:{platform.machine()}:{numba_ver}:{llvmlite_ver}"
+    tag = hashlib.sha256(sig.encode("utf-8")).hexdigest()[:16]
+    cache_dir = Path(tempfile.gettempdir()) / f"avs-numba-cache-{tag}"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir
+
+
 def _analyze_with_librosa(
     wav_path: Path,
     duration_ms: int,
@@ -238,9 +259,7 @@ def _analyze_with_librosa(
 ) -> dict[str, Any]:
     """Run deterministic offline audio analysis with librosa + soundfile at 48 kHz."""
     if "NUMBA_CACHE_DIR" not in os.environ:
-        cache_dir = Path(tempfile.gettempdir()) / "avs-numba-cache"
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        os.environ["NUMBA_CACHE_DIR"] = str(cache_dir)
+        os.environ["NUMBA_CACHE_DIR"] = str(_isolated_numba_cache_dir())
 
     import librosa
     import numpy as np

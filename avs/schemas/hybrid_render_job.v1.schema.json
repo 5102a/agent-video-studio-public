@@ -16,7 +16,6 @@
     "output_spec",
     "assets",
     "shots",
-    "lyrics_overlay",
     "qa_policy"
   ],
   "$defs": {
@@ -149,7 +148,10 @@
       },
       "allOf": [
         {
-          "if": { "properties": { "kind": { "const": "cut" } } },
+          "if": {
+            "required": ["kind"],
+            "properties": { "kind": { "const": "cut" } }
+          },
           "then": { "properties": { "frames": { "const": 0 } } },
           "else": { "properties": { "frames": { "minimum": 2 } } }
         }
@@ -423,11 +425,17 @@
       },
       "allOf": [
         {
-          "if": { "properties": { "aspect_preset": { "const": "16:9" } } },
+          "if": {
+            "required": ["aspect_preset"],
+            "properties": { "aspect_preset": { "const": "16:9" } }
+          },
           "then": { "properties": { "width": { "const": 1920 }, "height": { "const": 1080 } } }
         },
         {
-          "if": { "properties": { "aspect_preset": { "const": "9:16" } } },
+          "if": {
+            "required": ["aspect_preset"],
+            "properties": { "aspect_preset": { "const": "9:16" } }
+          },
           "then": { "properties": { "width": { "const": 1080 }, "height": { "const": 1920 } } }
         }
       ]
@@ -514,7 +522,10 @@
       },
       "allOf": [
         {
-          "if": { "properties": { "mode": { "not": { "const": "none" } } } },
+          "if": {
+            "required": ["mode"],
+            "properties": { "mode": { "not": { "const": "none" } } }
+          },
           "then": {
             "required": [
               "font_family",
@@ -528,7 +539,10 @@
           }
         },
         {
-          "if": { "properties": { "font_family": { "const": "CustomAssetFont" } } },
+          "if": {
+            "required": ["font_family"],
+            "properties": { "font_family": { "const": "CustomAssetFont" } }
+          },
           "then": {
             "required": ["font_asset_id"],
             "properties": { "font_asset_id": { "type": "string" } }
@@ -563,5 +577,24 @@
         "cleanup_temp_cache": { "type": "boolean", "default": true }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["render_mode"],
+        "properties": { "render_mode": { "const": "code_motion" } }
+      },
+      "then": {
+        "properties": {
+          "paid": { "const": false },
+          "shots": {
+            "items": {
+              "required": ["kind"],
+              "properties": { "kind": { "const": "template" } }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

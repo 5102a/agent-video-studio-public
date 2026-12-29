@@ -605,10 +605,14 @@ def main(argv=None):
     music_analyze_p.add_argument("--bpm-hint", type=float)
     music_analyze_p.add_argument("--normalized-out")
     music_analyze_p.add_argument("--out", required=True)
+    music_analyze_p.receipt_exit_code = 1
     hybrid_render_p = commands.add_parser("hybrid-render")
     hybrid_render_p.add_argument("--workspace", type=Path, required=True)
     hybrid_render_p.add_argument("--job", required=True)
     hybrid_render_p.add_argument("--receipt", required=True)
+    hybrid_render_p.receipt_exit_code = 1
+    if _recognized_command(argv) in ("music-analyze", "hybrid-render"):
+        parser.receipt_exit_code = 1
     option_metadata = _option_metadata(commands.choices)
     raw_receipt = _extract_receipt_path(argv, option_metadata)
 

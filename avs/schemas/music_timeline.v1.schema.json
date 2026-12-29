@@ -402,7 +402,10 @@
       },
       "allOf": [
         {
-          "if": { "properties": { "source_format": { "const": "none" } } },
+          "if": {
+            "required": ["source_format"],
+            "properties": { "source_format": { "const": "none" } }
+          },
           "then": {
             "properties": {
               "source_relpath": { "type": "null" },

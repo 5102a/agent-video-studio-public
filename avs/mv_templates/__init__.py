@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from ..contracts import TEMPLATE_ALLOWLIST, ContractError
+from ..contracts import TEMPLATE_ALLOWLIST, TEMPLATE_VERSIONS, ContractError
 from ._base import (
     TEMPLATE_CATALOG_VERSION,
     TEMPLATE_VERSION,
@@ -52,6 +52,9 @@ _REGISTRY: dict[str, Callable[..., np.ndarray]] = {
 }
 
 assert tuple(_REGISTRY.keys()) == TEMPLATE_ALLOWLIST, "Template registry drifted from allowlist"
+assert all(TEMPLATE_VERSIONS[tid] == TEMPLATE_VERSION for tid in TEMPLATE_ALLOWLIST), (
+    "Template versions drifted from contracts"
+)
 
 
 def list_templates() -> list[dict[str, str]]:

@@ -443,13 +443,23 @@
   },
   "allOf": [
     {
-      "if": { "properties": { "status": { "const": "ok" } } },
+      "if": {
+        "required": ["status"],
+        "properties": { "status": { "const": "ok" } }
+      },
       "then": {
         "properties": {
           "exit_code": { "const": 0 },
           "input_job_sha256": { "type": "string" },
           "timeline_sha256": { "type": "string" },
-          "artifacts": { "minItems": 1 },
+          "artifacts": {
+            "minItems": 1,
+            "contains": {
+              "required": ["role"],
+              "properties": { "role": { "const": "final_mv" } }
+            },
+            "minContains": 1
+          },
           "media_probe": { "not": { "type": "null" } },
           "qa": {
             "properties": {
@@ -462,7 +472,10 @@
       }
     },
     {
-      "if": { "properties": { "status": { "const": "failed" } } },
+      "if": {
+        "required": ["status"],
+        "properties": { "status": { "const": "failed" } }
+      },
       "then": {
         "properties": {
           "exit_code": { "const": 1 },
@@ -472,7 +485,10 @@
       }
     },
     {
-      "if": { "properties": { "status": { "const": "needs_review" } } },
+      "if": {
+        "required": ["status"],
+        "properties": { "status": { "const": "needs_review" } }
+      },
       "then": {
         "properties": {
           "exit_code": { "const": 2 },
