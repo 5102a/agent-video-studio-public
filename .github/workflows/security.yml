@@ -114,8 +114,70 @@ jobs:
         run: python -m pip install --disable-pip-version-check --no-cache-dir pip-audit==2.10.1
       - name: Audit pinned dependencies
         run: |
-          python -m pip_audit -r requirements-lock.txt --format json --progress-spinner off \
-            --strict > "$RUNNER_TEMP/pip-audit.json"
+          python -B - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          def norm(name: str) -> str:
+              return re.sub(r"[-_.]+", "-", name.strip()).lower()
+
+          lock_pins: dict[str, str] = {}
+          for raw in Path("requirements-lock.txt").read_text(encoding="utf-8").splitlines():
+              line = raw.split("#", 1)[0].strip()
+              if not line or line.startswith("--"):
+                  continue
+              m = re.match(r"^([A-Za-z0-9_.-]+)==([^\s\\]+)", line)
+              if m:
+                  lock_pins[norm(m.group(1))] = m.group(2)
+
+          allowlist = json.loads(Path("security/pip-audit-allowlist.json").read_text(encoding="utf-8"))
+          entries = allowlist.get("entries")
+          if not isinstance(entries, list):
+              raise SystemExit("Invalid security/pip-audit-allowlist.json: entries must be a list")
+
+          ignore_args: list[str] = []
+          active: list[dict[str, str]] = []
+          required_fields = ("package", "version", "id", "reason", "recorded_at", "removal_condition")
+          for idx, entry in enumerate(entries):
+              if not isinstance(entry, dict):
+                  raise SystemExit(f"Invalid allowlist entry #{idx}: must be an object")
+              for field in required_fields:
+                  val = entry.get(field)
+                  if not isinstance(val, str) or not val.strip():
+                      raise SystemExit(f"Invalid allowlist entry #{idx}: missing non-empty {field}")
+              aliases = entry.get("aliases", [])
+              if not isinstance(aliases, list) or not all(isinstance(a, str) and a.strip() for a in aliases):
+                  raise SystemExit(f"Invalid allowlist entry #{idx}: aliases must be a list of strings")
+              pkg = norm(entry["package"])
+              ver = entry["version"].strip()
+              vuln_id = entry["id"].strip()
+              pinned = lock_pins.get(pkg)
+              if pinned != ver:
+                  raise SystemExit(
+                      f"Stale or mismatched pip-audit allowlist entry #{idx}: "
+                      f"expected {pkg}=={ver}, but requirements-lock.txt pins {pinned!r}"
+                  )
+              ignore_args.extend(["--ignore-vuln", vuln_id])
+              active.append({"package": pkg, "version": ver, "id": vuln_id, "recorded_at": entry["recorded_at"].strip()})
+
+          print(f"Active pip-audit allowlist ({len(active)}): {json.dumps(active, ensure_ascii=False)}", file=sys.stderr)
+          cmd = [
+              sys.executable, "-m", "pip_audit",
+              "-r", "requirements-lock.txt",
+              "--format", "json",
+              "--progress-spinner", "off",
+              "--strict",
+              *ignore_args,
+          ]
+          out_path = Path(os.environ["RUNNER_TEMP"]) / "pip-audit.json"
+          with out_path.open("wb") as out_fh:
+              proc = subprocess.run(cmd, stdout=out_fh, check=False)
+          raise SystemExit(proc.returncode)
+          PY
       - name: Upload audit report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
