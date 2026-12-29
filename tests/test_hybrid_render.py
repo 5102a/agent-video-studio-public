@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
 import math
 import os
@@ -23,6 +25,7 @@ from avs.contracts import (
     validate_music_timeline,
     validate_render_artifact_receipt,
 )
+from avs.mv_qa import probe_media
 
 try:
     from jsonschema import Draft202012Validator
@@ -291,6 +294,264 @@ class HybridRenderCliTests(unittest.TestCase):
         self.assertTrue(receipt["qa"]["lyric_safe_margin"]["pass"])
         self.assertTrue(receipt["reproducibility"]["temp_cache_cleaned"])
         self.assertEqual(list(self.ws.glob(".avs_hybrid_tmp_*")), [])
+
+    def _render(self, job, name, expected=0):
+        job_path = self.ws / f"{name}.json"
+        job_path.write_text(json.dumps(job), encoding="utf-8")
+        result = _run_avs(
+            "hybrid-render", "--workspace", str(self.ws), "--job", job_path.name,
+            "--receipt", f"{name}_receipt.json",
+        )
+        self.assertEqual(result.returncode, expected, result.stderr + result.stdout)
+        rec = json.loads((self.ws / f"{name}_receipt.json").read_text(encoding="utf-8"))
+        self.assertEqual(rec["exit_code"], expected)
+        self.assertEqual(rec["input_job_sha256"], sha256_file(job_path))
+        check = validate_render_artifact_receipt(rec)
+        self.assertTrue(check["ok"], check["errors"])
+        if Draft202012Validator is not None:
+            Draft202012Validator(load_schema(rec["schema_version"])).validate(rec)
+        self.assertTrue(rec["reproducibility"]["temp_cache_cleaned"])
+        self.assertFalse(list(self.ws.glob(".avs_hybrid_tmp_*")))
+        return rec
+
+    def _clip(self, start, end):
+        return {
+            "shot_id": "video", "kind": "prerendered_clip", "asset_id": "clip_01",
+            "timing": {"mode": "frames", "start_frame": start, "end_frame": end},
+            "fit": "cover", "in_frame": 0, "speed": 1, "loop_policy": "loop",
+        }
+
+    def _template(self, end):
+        return {
+            "shot_id": "intro", "kind": "template",
+            "timing": {"mode": "frames", "start_frame": 0, "end_frame": end},
+            "template_id": "atmos.starfield_drift", "template_version": "1.0.0",
+            "params": {"palette": ["#141E38", "#355C9A", "#7BDFF2"], "seed": 8},
+        }
+
+    def test_modes_a_c_both_aspects_master_audio_role_tags_and_lyrics(self):
+        # Reference PCM is decoded from a master-only AAC encode. Comparing
+        # lossless WAV bytes directly with decoded AAC would be invalid.
+        master = self.ws / "reference.m4a"
+        media._run(
+            "ffmpeg", "-nostdin", "-i", str(self.ws / self.norm_audio_rel), "-map", "0:a:0",
+            "-af", "aresample=48000,apad=whole_len=144000,atrim=end_sample=144000",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+            "-movie_timescale", "48000", str(master),
+        )
+        pcm = media._run("ffmpeg", "-nostdin", "-i", str(master), "-f", "s16le", "-")
+        expected_pcm = hashlib.sha256(pcm).hexdigest()
+        noisy = self.ws / "inputs/noise.mp4"
+        media._run(
+            "ffmpeg", "-nostdin", "-f", "lavfi", "-i", "testsrc2=s=720x1280:r=16:d=1",
+            "-f", "lavfi", "-i", "anoisesrc=r=48000:d=1:amplitude=0.95:seed=37",
+            "-c:v", "libx264", "-c:a", "aac", "-preset", "ultrafast", str(noisy),
+        )
+        for aspect, fps in [("16:9", 24), ("9:16", 30)]:
+            if fps == 30:
+                proc = _run_avs(
+                    "music-analyze", "--workspace", str(self.ws), "--audio", "inputs/demo_3s.wav",
+                    "--lyrics", "inputs/demo.lrc", "--fps", "30", "--bpm-hint", "120",
+                    "--out", "work/thirty.json",
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.tl_path = self.ws / "work/thirty.json"
+                self.timeline = json.loads(self.tl_path.read_text(encoding="utf-8"))
+            beat = min(self.timeline["beats"], key=lambda b: abs(b["time_ms"] - 1000))
+            cut = beat["frame"]
+            for mode in ("ai_video", "hybrid_composite"):
+                with self.subTest(aspect=aspect, mode=mode):
+                    name = f"{mode}_{fps}"
+                    intro = self._template(cut) if mode == "hybrid_composite" else self._clip(0, cut)
+                    if mode == "ai_video":
+                        intro.update(shot_id="intro", fit="contain", asset_id="noise")
+                    clip = self._clip(cut, 3 * fps)
+                    clip.update(
+                        asset_id="noise", mute_source_audio=False,
+                        transition_in={"kind": "dissolve", "frames": 6},
+                        loop_policy="ping_pong", overlay_asset_ids=["badge_01"],
+                    )
+                    job = self._base_job(
+                        shots=[intro, clip], aspect=aspect, out_name=f"{name}.mp4",
+                        clean_name=f"{name}_clean.mp4",
+                    )
+                    job["render_mode"] = mode
+                    job["inputs"]["music_timeline"] = {
+                        "relpath": self.tl_path.relative_to(self.ws).as_posix(),
+                        "sha256": sha256_file(self.tl_path),
+                    }
+                    job["assets"].append(dict(asset_id="noise", kind="video",
+                                              relpath="inputs/noise.mp4", sha256=sha256_file(noisy)))
+                    spec = job["output_spec"]
+                    spec.update(fps=fps, preview_thumbnail_relpath=f"{name}.png",
+                                preview_sheet_relpath=f"{name}.webp")
+                    rec = self._render(job, name)
+                    self.assertEqual(rec["qa"]["rework_shots"], [])
+                    self.assertTrue(rec["qa"]["lyric_safe_margin"]["checked"])
+                    self.assertIn("video: source audio ignored, master only", rec["qa"]["unchecked"])
+                    used = [] if mode == "ai_video" else [
+                        dict(template_id="atmos.starfield_drift", template_version="1.0.0", shot_count=1)
+                    ]
+                    self.assertEqual(rec["reproducibility"]["templates_used"], used)
+                    arts = {a["role"]: a for a in rec["artifacts"]}
+                    tags, pixels = [], []
+                    for role in ("final_mv", "clean_mv"):
+                        art = arts[role]
+                        path = self.ws / art["relpath"]
+                        self.assertEqual(sha256_file(path), art["sha256"])
+                        tag = media._run("ffprobe", "-show_entries", "format_tags=comment",
+                                         "-of", "default=nk=1:nw=1", str(path)).strip().decode()
+                        digests = rec["reproducibility"]["input_digests"]
+                        payload = dict(role=role, digests=digests, job=sha256_file(self.ws / f"{name}.json"),
+                                       timeline=sha256_file(self.tl_path))
+                        raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+                        self.assertEqual(tag, "avs-hybrid-v1:" + hashlib.sha256(raw).hexdigest())
+                        self.assertEqual(tag, art["plan_stamp"])
+                        tags.append(tag)
+                        probe = rec["media_probe"] if role == "final_mv" else probe_media(path)
+                        self.assertEqual(probe["pcm_sha256"], expected_pcm)
+                        self.assertEqual(probe["avg_fps"], fps)
+                        self.assertEqual(probe["frame_count"], 3 * fps)
+                        for key in ("width", "height", "audio_sample_rate_hz"):
+                            self.assertEqual(probe[key], spec[key])
+                        self.assertEqual(probe["pix_fmt"], "yuv420p")
+                        for key in ("color_space", "color_primaries", "color_transfer"):
+                            self.assertEqual(probe[key], "bt709")
+                        # Compare pixels in the subtitle band, not MP4 digests that
+                        # differ even if the only change is the role metadata.
+                        pixels.append(media._run(
+                            "ffmpeg", "-ss", "2.25", "-i", str(path), "-frames:v", "1",
+                            "-vf", "crop=iw:ih/4:0:3*ih/4", "-pix_fmt", "gray", "-f", "rawvideo", "-",
+                        ))
+                    self.assertNotEqual(tags[0], tags[1])
+                    self.assertGreater(sum(a - b > 80 for a, b in zip(*pixels)), 100)
+                    for role, fmt in [("preview_thumbnail", "PNG"), ("contact_sheet", "WEBP")]:
+                        self.assertNotIn("plan_stamp", arts[role])
+                        with Image.open(self.ws / arts[role]["relpath"]) as preview:
+                            self.assertEqual(preview.format, fmt)
+
+    def test_hybrid_120ms_rework_targets_incoming_clip_only(self):
+        beat = min(self.timeline["beats"], key=lambda b: abs(b["time_ms"] - 1000))
+        beat.update(frame=24, time_ms=1005)  # 27/24 s = 1125 ms
+        self.tl_path.write_text(json.dumps(self.timeline), encoding="utf-8")
+        self.tl_sha = sha256_file(self.tl_path)
+        job = self._base_job(shots=[self._template(27), self._clip(27, 72)])
+        rec = self._render(job, "offbeat120", 2)
+        sync = rec["qa"]["beat_cut_sync"]
+        self.assertEqual((sync["threshold_ms"], sync["max_offset_ms"]), (80, 120))
+        self.assertEqual(rec["next_action"], "rework_offbeat_shots")
+        rework, = rec["qa"]["rework_shots"]
+        self.assertEqual(rework["shot_id"], "video")
+        self.assertEqual(rework["frame_range"], [27, 72])
+        self.assertEqual(rework["reasons"], ["beat_sync_exceeded"])
+
+    def test_ai_video_black_freeze_flash_and_silence_report(self):
+        source = self.ws / "inputs/anomalies.mp4"
+        media._run(
+            "ffmpeg", "-nostdin", "-f", "lavfi", "-i", "color=gray:s=320x180:r=24:d=3",
+            "-vf", "drawbox=c=black:t=fill:enable='lt(n,24)',"
+                   "drawbox=c=white:t=fill:enable='eq(n,52)'",
+            "-c:v", "libx264", str(source),
+        )
+        silent = self.ws / "inputs/silence.wav"
+        with wave.open(str(silent), "wb") as stream:
+            stream.setparams((2, 2, 48000, 0, "NONE", ""))
+            stream.writeframes(bytes(144000 * 4))
+        self.norm_audio_rel = "inputs/silence.wav"
+        self.norm_audio_sha = sha256_file(silent)
+        self.timeline["audio"].update(normalized_sha256=self.norm_audio_sha,
+                                       normalized_relpath=self.norm_audio_rel)
+        self.timeline["lyrics"]["aligned_audio_sha256"] = self.norm_audio_sha
+        self.tl_path.write_text(json.dumps(self.timeline), encoding="utf-8")
+        self.tl_sha = sha256_file(self.tl_path)
+        black = self._clip(0, 24)
+        black.update(shot_id="black")
+        flash = self._clip(24, 72)
+        flash.update(shot_id="flash", in_frame=24)
+        job = self._base_job(shots=[black, flash], clean_name=None)
+        job.update(render_mode="ai_video", lyrics_overlay={"mode": "none"})
+        job["assets"][0].update(relpath="inputs/anomalies.mp4", sha256=sha256_file(source))
+        job["qa_policy"].update(max_freeze_ms=750, max_silence_ms=1000)
+        qa = self._render(job, "anomalies", 2)["qa"]
+        anomalies = qa["anomalies"]
+        self.assertEqual(anomalies["black_frames"]["ranges"], [[0, 24]])
+        self.assertEqual(anomalies["freeze_frames"]["shot_ids"], ["black", "flash"])
+        self.assertEqual(anomalies["flash_frames"]["frames"], [52])
+        self.assertTrue(anomalies["silence_gaps"]["detected"])
+        self.assertEqual({s["shot_id"]: set(s["reasons"]) for s in qa["rework_shots"]}, {
+            "black": {"black_frame", "freeze_frame", "silence_gap"},
+            "flash": {"flash_frame", "freeze_frame", "silence_gap"},
+        })
+
+    def test_all_transitions_across_both_clip_template_boundaries(self):
+        shots = []
+        for i, transition in enumerate(["cut", "ink", "mist", "fade_black", "dissolve", "cut"]):
+            start, end = i * 12, (i + 1) * 12
+            shot = self._clip(start, end) if i % 2 else self._template(end)
+            shot["timing"]["start_frame"] = start
+            shot["shot_id"] = f"shot_{i}"
+            shot["transition_in"] = dict(kind=transition, frames=0 if transition == "cut" else 5)
+            shots.append(shot)
+        job = self._base_job(shots=shots, clean_name=None)
+        rec = self._render(job, "transitions")
+        self.assertEqual(rec["qa"]["beat_cut_sync"]["cuts_evaluated"], 5)
+        self.assertEqual(rec["reproducibility"]["templates_used"][0]["shot_count"], 3)
+
+    def test_clip_failures_leave_no_outputs_or_cache(self):
+        bad = self.ws / "inputs/bad.mp4"
+        bad.write_bytes(b"broken mp4")
+        zero = self.ws / "inputs/zero.mp4"
+        media._run("ffmpeg", "-nostdin", "-f", "lavfi", "-i", "color=blue:s=32x32",
+                   "-frames:v", "0", "-c:v", "libx264", str(zero))
+        base = self._base_job(shots=[self._clip(0, 72)])
+        base["render_mode"] = "ai_video"
+        cases = [
+            ("missing", "missing_input", {}, {"relpath": "inputs/missing.mp4"}, {}),
+            ("undeclared", "job_validation_failed", {"asset_id": "other"}, {}, {}),
+            ("wrong_kind", "job_validation_failed", {"asset_id": "badge_01"}, {}, {}),
+            ("traversal", "job_validation_failed", {}, {"relpath": "../escape.mp4"}, {}),
+            ("hash", "asset_hash_mismatch", {}, {"sha256": "0" * 64}, {}),
+            ("start", "prerendered_clip_frame_out_of_bounds", {"in_frame": 36}, {}, {}),
+            ("end", "prerendered_clip_frame_out_of_bounds", {"out_frame": 37}, {}, {}),
+            ("empty", "prerendered_clip_frame_out_of_bounds", {"in_frame": 5, "out_frame": 5}, {}, {}),
+            ("once", "prerendered_clip_too_short", {"loop_policy": "once"}, {}, {}),
+            ("once_fast", "prerendered_clip_too_short", {"speed": 2, "loop_policy": "once"}, {}, {}),
+            ("paid", "paid_mode_forbidden", {}, {}, {"paid": True}),
+            ("wrong_mode", "code_motion_forbids_prerendered_clip", {}, {}, {"render_mode": "code_motion"}),
+            ("template", "ai_video_requires_clips", {}, {}, {"shots": [self._template(72)]}),
+        ]
+        for path in (bad, zero):
+            cases.append((path.stem, "prerendered_clip_decode_failed", {},
+                          {"relpath": f"inputs/{path.name}", "sha256": sha256_file(path)}, {}))
+        for name, code, shot, asset, top in cases:
+            with self.subTest(case=name):
+                job = copy.deepcopy(base)
+                job["shots"][0].update(shot)
+                job["assets"][0].update(asset)
+                job.update(top)
+                rec = self._render(job, name, 1)
+                self.assertEqual(rec["artifacts"], [])
+                self.assertEqual(rec["errors"][0]["code"], code)
+                self.assertFalse((self.ws / "outputs").exists())
+
+    def test_video_and_receipt_symlink_escapes_are_rejected(self):
+        outside = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        external = outside / "external.mp4"
+        external.write_bytes((self.ws / "inputs/clip_local.mp4").read_bytes())
+        link = self.ws / "linked"
+        try:
+            link.symlink_to(os.path.relpath(outside, self.ws), target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(f"symlinks unavailable: {exc}")
+        job = self._base_job(shots=[self._clip(0, 72)])
+        job["assets"][0]["relpath"] = "linked/external.mp4"
+        rec = self._render(job, "link", 1)
+        self.assertEqual(rec["errors"][0]["code"], "symlink_rejected")
+        for dest in ("linked/receipt.json", f"../{outside.name}/receipt.json"):
+            proc = _run_avs("hybrid-render", "--workspace", str(self.ws), "--job", "link.json",
+                            "--receipt", dest)
+            self.assertEqual(proc.returncode, 1)
+            self.assertFalse((outside / "receipt.json").exists())
 
     def test_offbeat_cut_returns_exit_code_2_and_flags_rework_shot(self) -> None:
         total = self.timeline["timing"]["total_frames"]
