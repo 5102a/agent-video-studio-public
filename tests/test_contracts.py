@@ -12,11 +12,13 @@ from pathlib import Path
 from avs.contracts import (
     HYBRID_RENDER_JOB_SCHEMA_VERSION,
     MAX_CONTRACT_BYTES,
+    MAX_TIMELINE_BYTES,
     MUSIC_TIMELINE_SCHEMA_VERSION,
     RENDER_ARTIFACT_RECEIPT_SCHEMA_VERSION,
     SECTION_LABELS,
     TEMPLATE_ALLOWLIST,
     ContractError,
+    effective_lyrics_overlay,
     is_contract_relpath,
     load_contract_json,
     load_schema,
@@ -190,7 +192,7 @@ def sample_hybrid_render_job() -> dict:
         "job_id": "job_001",
         "project_id": "proj_mv_01",
         "idempotency_key": "proj_mv_01:job_001:v1",
-        "render_mode": "code_motion",
+        "render_mode": "hybrid_composite",
         "paid": False,
         "created_at": "2026-12-29T12:01:00.000Z",
         "inputs": {
@@ -416,6 +418,19 @@ def _check_all_objects_closed(node: object, violations: list[str], path: str = "
             _check_all_objects_closed(item, violations, f"{path}[{idx}]")
 
 
+def _check_all_if_blocks_require_discriminators(node: object, violations: list[str], path: str = "$") -> None:
+    if isinstance(node, dict):
+        if isinstance(node.get("if"), dict):
+            req = node["if"].get("required")
+            if not isinstance(req, list) or not req:
+                violations.append(path)
+        for key, value in node.items():
+            _check_all_if_blocks_require_discriminators(value, violations, f"{path}.{key}")
+    elif isinstance(node, list):
+        for idx, item in enumerate(node):
+            _check_all_if_blocks_require_discriminators(item, violations, f"{path}[{idx}]")
+
+
 class FrozenContractSchemaTests(unittest.TestCase):
     def test_zero_second_suffix_keys_across_all_three_schemas(self) -> None:
         """Hard frozen rule #2: NO property key ending with _s or _seconds in any schema."""
@@ -458,6 +473,18 @@ class FrozenContractSchemaTests(unittest.TestCase):
                 Draft202012Validator.check_schema(schema)
                 errs = list(Draft202012Validator(schema).iter_errors(doc))
                 self.assertEqual(errs, [], f"{version} jsonschema errors: {errs}")
+
+    def test_all_if_blocks_declare_explicit_required_keys(self) -> None:
+        """Prevent vacuous-truth Draft 2020-12 / Ajv if-blocks when properties are omitted."""
+        for version in (
+            MUSIC_TIMELINE_SCHEMA_VERSION,
+            HYBRID_RENDER_JOB_SCHEMA_VERSION,
+            RENDER_ARTIFACT_RECEIPT_SCHEMA_VERSION,
+        ):
+            schema = load_schema(version)
+            violations: list[str] = []
+            _check_all_if_blocks_require_discriminators(schema, violations)
+            self.assertEqual(violations, [], f"if-blocks missing required in {version}: {violations}")
 
     def test_section_labels_and_template_allowlist_counts(self) -> None:
         self.assertEqual(
@@ -528,11 +555,38 @@ class ContractSecurityAndBoundaryTests(unittest.TestCase):
                 resolve_workspace_relpath(root, "inputs/link.wav")
             self.assertEqual(ctx.exception.code, "symlink_rejected")
 
-            # Symlink workspace itself must fail
+            # Symlink workspace itself must fail (both absolute and relative paths)
             ws_link = Path(td) / "ws_link"
             os.symlink(real.parent, ws_link)
-            with self.assertRaises(ContractError):
+            with self.assertRaises(ContractError) as ctx_abs:
                 validate_workspace_root(ws_link)
+            self.assertEqual(ctx_abs.exception.code, "unsafe_workspace_symlink")
+
+            sub = root / "sub"
+            sub.mkdir()
+            prev_cwd = os.getcwd()
+            try:
+                os.chdir(root)
+                for rel_ws in ("./ws_link", "ws_link", "sub/../ws_link"):
+                    with self.assertRaises(ContractError) as ctx_rel:
+                        validate_workspace_root(rel_ws)
+                    self.assertEqual(ctx_rel.exception.code, "unsafe_workspace_symlink")
+            finally:
+                os.chdir(prev_cwd)
+
+    def test_timeline_16mib_cap_allows_over_1mib_and_rejects_over_16mib(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            p_ok = Path(td) / "tl_2mib.json"
+            p_ok.write_bytes(b'{"pad":"' + b"x" * (2 * 1024 * 1024) + b'"}')
+            doc, digest = load_contract_json(p_ok, max_bytes=MAX_TIMELINE_BYTES)
+            self.assertEqual(len(doc["pad"]), 2 * 1024 * 1024)
+            self.assertEqual(len(digest), 64)
+
+            p_big = Path(td) / "tl_17mib.json"
+            p_big.write_bytes(b'{"pad":"' + b"x" * (MAX_TIMELINE_BYTES + 1024) + b'"}')
+            with self.assertRaises(ContractError) as ctx:
+                load_contract_json(p_big, max_bytes=MAX_TIMELINE_BYTES)
+            self.assertEqual(ctx.exception.code, "payload_too_large")
 
     # --- music_timeline.v1 negative cases ---
     def test_timeline_rejects_instrumental_label(self) -> None:
@@ -640,6 +694,55 @@ class ContractSecurityAndBoundaryTests(unittest.TestCase):
         doc["shots"][0]["transition_in"] = {"kind": "cut", "frames": 4}
         self.assertFalse(validate_hybrid_render_job(doc)["ok"])
 
+    def test_job_code_motion_forbids_prerendered_clip_and_paid_true_in_schema_and_runtime(self) -> None:
+        # P1-1: code_motion + prerendered_clip rejected by both stdlib and Draft 2020-12
+        doc_clip = sample_hybrid_render_job()
+        doc_clip["render_mode"] = "code_motion"
+        res_clip = validate_hybrid_render_job(doc_clip)
+        self.assertFalse(res_clip["ok"])
+        self.assertTrue(any("code_motion_forbids_prerendered_clip" in e for e in res_clip["errors"]))
+        if Draft202012Validator is not None:
+            schema = load_schema(HYBRID_RENDER_JOB_SCHEMA_VERSION)
+            self.assertTrue(list(Draft202012Validator(schema).iter_errors(doc_clip)))
+
+        # P2-3: code_motion + paid: true rejected by schema even when runtime allow_paid=True
+        doc_paid = sample_hybrid_render_job()
+        doc_paid["render_mode"] = "code_motion"
+        doc_paid["shots"] = [doc_paid["shots"][0]]
+        doc_paid["paid"] = True
+        self.assertFalse(validate_hybrid_render_job(doc_paid, allow_paid=True)["ok"])
+        if Draft202012Validator is not None:
+            schema = load_schema(HYBRID_RENDER_JOB_SCHEMA_VERSION)
+            self.assertTrue(list(Draft202012Validator(schema).iter_errors(doc_paid)))
+
+    def test_job_allows_lyrics_overlay_none_and_omitted_lyrics_overlay(self) -> None:
+        # P2-2: {"mode": "none"} must NOT trigger CustomAssetFont font_asset_id requirement
+        doc_none = sample_hybrid_render_job()
+        doc_none["lyrics_overlay"] = {"mode": "none"}
+        res_none = validate_hybrid_render_job(doc_none)
+        self.assertTrue(res_none["ok"], res_none["errors"])
+        if Draft202012Validator is not None:
+            schema = load_schema(HYBRID_RENDER_JOB_SCHEMA_VERSION)
+            self.assertEqual(list(Draft202012Validator(schema).iter_errors(doc_none)), [])
+
+        # P2-2: omitting lyrics_overlay completely must pass schema & resolve default overlay_layer
+        doc_omit = sample_hybrid_render_job()
+        del doc_omit["lyrics_overlay"]
+        res_omit = validate_hybrid_render_job(doc_omit)
+        self.assertTrue(res_omit["ok"], res_omit["errors"])
+        self.assertEqual(effective_lyrics_overlay(doc_omit)["mode"], "overlay_layer")
+        if Draft202012Validator is not None:
+            schema = load_schema(HYBRID_RENDER_JOB_SCHEMA_VERSION)
+            self.assertEqual(list(Draft202012Validator(schema).iter_errors(doc_omit)), [])
+
+    def test_job_rejects_unsupported_template_version(self) -> None:
+        # P2-5
+        doc = sample_hybrid_render_job()
+        doc["shots"][0]["template_version"] = "99.0.0"
+        res = validate_hybrid_render_job(doc)
+        self.assertFalse(res["ok"])
+        self.assertTrue(any("unsupported_template_version" in e for e in res["errors"]))
+
     # --- render_artifact_receipt.v1 negative cases ---
     def test_receipt_rejects_status_exit_code_mismatch(self) -> None:
         doc = sample_receipt()
@@ -650,6 +753,9 @@ class ContractSecurityAndBoundaryTests(unittest.TestCase):
         doc = sample_receipt()
         doc["artifacts"] = [a for a in doc["artifacts"] if a["role"] != "final_mv"]
         self.assertFalse(validate_render_artifact_receipt(doc)["ok"])
+        if Draft202012Validator is not None:
+            schema = load_schema(RENDER_ARTIFACT_RECEIPT_SCHEMA_VERSION)
+            self.assertTrue(list(Draft202012Validator(schema).iter_errors(doc)))
 
     def test_receipt_rejects_ok_with_beat_sync_failure(self) -> None:
         doc = sample_receipt()

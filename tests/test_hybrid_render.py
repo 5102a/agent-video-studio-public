@@ -32,13 +32,14 @@ except ImportError:  # pragma: no cover
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def _run_avs(*args: str) -> subprocess.CompletedProcess[str]:
+def _run_avs(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["PYTHONPATH"] = str(REPO_ROOT) + (
         os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
     )
     return subprocess.run(
         [sys.executable, "-B", "-m", "avs", *args],
+        cwd=str(cwd) if cwd else None,
         env=env,
         stdin=subprocess.DEVNULL,
         capture_output=True,
@@ -51,13 +52,13 @@ def _run_avs(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _write_120bpm_wav(path: Path, duration_s: float = 3.0) -> None:
-    sr = 48000
+def _write_120bpm_wav(path: Path, duration_s: float = 3.0, *, sample_rate: int = 48000, freq_hz: float = 220.0) -> None:
+    sr = sample_rate
     n = int(round(duration_s * sr))
     buf = [0.0] * n
     for i in range(n):
         ts = i / sr
-        buf[i] += 0.16 * (0.6 * math.sin(2.0 * math.pi * 220.0 * ts) + 0.4 * math.sin(2.0 * math.pi * 330.0 * ts))
+        buf[i] += 0.16 * (0.6 * math.sin(2.0 * math.pi * freq_hz * ts) + 0.4 * math.sin(2.0 * math.pi * 330.0 * ts))
     for k in range(int(duration_s * 2)):
         start = int(round(k * 0.5 * sr))
         for j in range(int(0.05 * sr)):
@@ -450,6 +451,260 @@ class HybridRenderCliTests(unittest.TestCase):
             resolved_b = _resolve_shots(job_beat, self.timeline)
             self.assertEqual(resolved_b[0]["start_frame"], 0)
             self.assertEqual(resolved_b[-1]["end_frame"], total)
+
+    def test_p1_code_motion_forbids_prerendered_clip_and_p2_template_version(self) -> None:
+        total = self.timeline["timing"]["total_frames"]
+        (self.ws / "jobs").mkdir(exist_ok=True)
+
+        # P1-1: code_motion + prerendered_clip -> exit 1 + code_motion_forbids_prerendered_clip
+        bad_mode_job = self._base_job(
+            shots=[
+                {
+                    "shot_id": "clip_illegal",
+                    "kind": "prerendered_clip",
+                    "timing": {"mode": "frames", "start_frame": 0, "end_frame": total},
+                    "asset_id": "clip_01",
+                    "fit": "cover",
+                    "in_frame": 0,
+                    "speed": 1.0,
+                    "loop_policy": "loop",
+                    "mute_source_audio": True,
+                }
+            ],
+            out_name="illegal_cm.mp4",
+            clean_name=None,
+        )
+        bad_mode_job["render_mode"] = "code_motion"
+        (self.ws / "jobs" / "bad_cm.json").write_text(json.dumps(bad_mode_job), encoding="utf-8")
+        proc = _run_avs(
+            "hybrid-render",
+            "--workspace",
+            str(self.ws),
+            "--job",
+            "jobs/bad_cm.json",
+            "--receipt",
+            "outputs/receipt_bad_cm.json",
+        )
+        self.assertEqual(proc.returncode, 1)
+        rec = json.loads((self.ws / "outputs" / "receipt_bad_cm.json").read_text(encoding="utf-8"))
+        self.assertEqual(rec["errors"][0]["code"], "code_motion_forbids_prerendered_clip")
+
+        # P2-5: unsupported template_version "99.0.0" -> exit 1 + unsupported_template_version
+        bad_ver_job = self._base_job(
+            shots=[
+                {
+                    "shot_id": "shot_bad_ver",
+                    "kind": "template",
+                    "timing": {"mode": "frames", "start_frame": 0, "end_frame": total},
+                    "template_id": "atmos.starfield_drift",
+                    "template_version": "99.0.0",
+                    "params": {"palette": ["#141E38", "#2B3A67", "#7BDFF2"], "seed": 5, "grain": 0.0},
+                }
+            ],
+            out_name="bad_ver.mp4",
+            clean_name=None,
+        )
+        bad_ver_job["render_mode"] = "code_motion"
+        (self.ws / "jobs" / "bad_ver.json").write_text(json.dumps(bad_ver_job), encoding="utf-8")
+        proc_v = _run_avs(
+            "hybrid-render",
+            "--workspace",
+            str(self.ws),
+            "--job",
+            "jobs/bad_ver.json",
+            "--receipt",
+            "outputs/receipt_bad_ver.json",
+        )
+        self.assertEqual(proc_v.returncode, 1)
+        rec_v = json.loads((self.ws / "outputs" / "receipt_bad_ver.json").read_text(encoding="utf-8"))
+        self.assertEqual(rec_v["errors"][0]["code"], "unsupported_template_version")
+
+    def test_p1_2_swapped_audio_and_non_48khz_or_wrong_sample_count_fail_closed(self) -> None:
+        total = self.timeline["timing"]["total_frames"]
+        (self.ws / "jobs").mkdir(exist_ok=True)
+        tpl_shot = [
+            {
+                "shot_id": "shot_audio_chk",
+                "kind": "template",
+                "timing": {"mode": "frames", "start_frame": 0, "end_frame": total},
+                "template_id": "atmos.soft_organic_gradient",
+                "template_version": "1.0.0",
+                "params": {"palette": ["#141E38", "#2B3A67", "#7BDFF2"], "seed": 11, "grain": 0.0},
+            }
+        ]
+
+        # 1) Swapped different 48kHz audio with matching inputs.audio.sha256 -> audio_timeline_mismatch
+        alt_wav = self.ws / "inputs" / "alt_48k.wav"
+        _write_120bpm_wav(alt_wav, duration_s=3.0, sample_rate=48000, freq_hz=310.0)
+        alt_sha = sha256_file(alt_wav)
+        job_swap = self._base_job(shots=tpl_shot, out_name="swap.mp4", clean_name=None)
+        job_swap["render_mode"] = "code_motion"
+        job_swap["inputs"]["audio"] = {"relpath": "inputs/alt_48k.wav", "sha256": alt_sha}
+        (self.ws / "jobs" / "swap.json").write_text(json.dumps(job_swap), encoding="utf-8")
+        p1 = _run_avs(
+            "hybrid-render",
+            "--workspace",
+            str(self.ws),
+            "--job",
+            "jobs/swap.json",
+            "--receipt",
+            "outputs/rec_swap.json",
+        )
+        self.assertEqual(p1.returncode, 1)
+        r1 = json.loads((self.ws / "outputs" / "rec_swap.json").read_text(encoding="utf-8"))
+        self.assertEqual(r1["errors"][0]["code"], "audio_timeline_mismatch")
+
+        # 2) Forged timeline pointing normalized_sha256 to a 44.1kHz WAV -> audio_sample_rate_mismatch
+        wav_44k = self.ws / "inputs" / "bad_44k.wav"
+        _write_120bpm_wav(wav_44k, duration_s=3.0, sample_rate=44100)
+        sha_44k = sha256_file(wav_44k)
+        forged_tl = json.loads(self.tl_path.read_text(encoding="utf-8"))
+        forged_tl["audio"]["normalized_relpath"] = "inputs/bad_44k.wav"
+        forged_tl["audio"]["normalized_sha256"] = sha_44k
+        forged_tl["lyrics"]["aligned_audio_sha256"] = sha_44k
+        forged_tl_path = self.ws / "work" / "tl_44k.json"
+        forged_tl_path.write_text(json.dumps(forged_tl), encoding="utf-8")
+        job_44k = self._base_job(shots=tpl_shot, out_name="bad44.mp4", clean_name=None)
+        job_44k["render_mode"] = "code_motion"
+        job_44k["inputs"]["audio"] = {"relpath": "inputs/bad_44k.wav", "sha256": sha_44k}
+        job_44k["inputs"]["music_timeline"] = {
+            "relpath": "work/tl_44k.json",
+            "sha256": sha256_file(forged_tl_path),
+        }
+        (self.ws / "jobs" / "bad44.json").write_text(json.dumps(job_44k), encoding="utf-8")
+        p2 = _run_avs(
+            "hybrid-render",
+            "--workspace",
+            str(self.ws),
+            "--job",
+            "jobs/bad44.json",
+            "--receipt",
+            "outputs/rec_44k.json",
+        )
+        self.assertEqual(p2.returncode, 1)
+        r2 = json.loads((self.ws / "outputs" / "rec_44k.json").read_text(encoding="utf-8"))
+        self.assertEqual(r2["errors"][0]["code"], "audio_sample_rate_mismatch")
+
+        # 3) Forged timeline pointing normalized_sha256 to a 48kHz WAV with different sample count
+        wav_short = self.ws / "inputs" / "short_48k.wav"
+        _write_120bpm_wav(wav_short, duration_s=2.0, sample_rate=48000)
+        sha_short = sha256_file(wav_short)
+        forged_tl2 = json.loads(self.tl_path.read_text(encoding="utf-8"))
+        forged_tl2["audio"]["normalized_relpath"] = "inputs/short_48k.wav"
+        forged_tl2["audio"]["normalized_sha256"] = sha_short
+        forged_tl2["lyrics"]["aligned_audio_sha256"] = sha_short
+        forged_tl2_path = self.ws / "work" / "tl_short.json"
+        forged_tl2_path.write_text(json.dumps(forged_tl2), encoding="utf-8")
+        job_short = self._base_job(shots=tpl_shot, out_name="short.mp4", clean_name=None)
+        job_short["render_mode"] = "code_motion"
+        job_short["inputs"]["audio"] = {"relpath": "inputs/short_48k.wav", "sha256": sha_short}
+        job_short["inputs"]["music_timeline"] = {
+            "relpath": "work/tl_short.json",
+            "sha256": sha256_file(forged_tl2_path),
+        }
+        (self.ws / "jobs" / "short.json").write_text(json.dumps(job_short), encoding="utf-8")
+        p3 = _run_avs(
+            "hybrid-render",
+            "--workspace",
+            str(self.ws),
+            "--job",
+            "jobs/short.json",
+            "--receipt",
+            "outputs/rec_short.json",
+        )
+        self.assertEqual(p3.returncode, 1)
+        r3 = json.loads((self.ws / "outputs" / "rec_short.json").read_text(encoding="utf-8"))
+        self.assertEqual(r3["errors"][0]["code"], "audio_sample_count_mismatch")
+
+    def test_p1_7_relative_workspace_root_symlink_exits_1_and_writes_no_receipt(self) -> None:
+        with tempfile.TemporaryDirectory() as outer:
+            outer_path = Path(outer)
+            real_ws = outer_path / "real_ws"
+            real_ws.mkdir()
+            (outer_path / "sub").mkdir()
+            ws_link = outer_path / "ws_link"
+            os.symlink(real_ws, ws_link)
+
+            for rel_arg in ("./ws_link", "sub/../ws_link"):
+                proc = _run_avs(
+                    "hybrid-render",
+                    "--workspace",
+                    rel_arg,
+                    "--job",
+                    "jobs/missing.json",
+                    "--receipt",
+                    "outputs/must_not_exist.json",
+                    cwd=outer_path,
+                )
+                self.assertEqual(proc.returncode, 1, f"rel={rel_arg} stderr={proc.stderr}")
+                self.assertFalse((real_ws / "outputs" / "must_not_exist.json").exists())
+                self.assertFalse((outer_path / "outputs" / "must_not_exist.json").exists())
+
+    def test_p2_2_omitted_and_none_lyrics_overlay_render_cleanly(self) -> None:
+        total = self.timeline["timing"]["total_frames"]
+        (self.ws / "jobs").mkdir(exist_ok=True)
+        shot = [
+            {
+                "shot_id": "shot_lyr_opt",
+                "kind": "template",
+                "timing": {"mode": "frames", "start_frame": 0, "end_frame": total},
+                "template_id": "atmos.horizon_mist",
+                "template_version": "1.0.0",
+                "params": {"palette": ["#141E38", "#2B3A67", "#7BDFF2"], "seed": 19, "grain": 0.0},
+            }
+        ]
+        # Omitted lyrics_overlay defaults to overlay_layer
+        job_omit = self._base_job(shots=shot, out_name="omit_lo.mp4", clean_name=None)
+        job_omit["render_mode"] = "code_motion"
+        del job_omit["lyrics_overlay"]
+        (self.ws / "jobs" / "omit_lo.json").write_text(json.dumps(job_omit), encoding="utf-8")
+        p_omit = _run_avs(
+            "hybrid-render",
+            "--workspace",
+            str(self.ws),
+            "--job",
+            "jobs/omit_lo.json",
+            "--receipt",
+            "outputs/rec_omit_lo.json",
+        )
+        self.assertEqual(p_omit.returncode, 0, p_omit.stderr)
+        rec_omit = json.loads((self.ws / "outputs" / "rec_omit_lo.json").read_text(encoding="utf-8"))
+        self.assertEqual(rec_omit["qa"]["lyric_safe_margin"]["mode"], "overlay_layer")
+        self.assertTrue(rec_omit["qa"]["lyric_safe_margin"]["pass"])
+
+        # Explicit {"mode": "none"} succeeds with checked=False
+        job_none = self._base_job(shots=shot, out_name="none_lo.mp4", clean_name=None)
+        job_none["render_mode"] = "code_motion"
+        job_none["lyrics_overlay"] = {"mode": "none"}
+        (self.ws / "jobs" / "none_lo.json").write_text(json.dumps(job_none), encoding="utf-8")
+        p_none = _run_avs(
+            "hybrid-render",
+            "--workspace",
+            str(self.ws),
+            "--job",
+            "jobs/none_lo.json",
+            "--receipt",
+            "outputs/rec_none_lo.json",
+        )
+        self.assertEqual(p_none.returncode, 0, p_none.stderr)
+        rec_none = json.loads((self.ws / "outputs" / "rec_none_lo.json").read_text(encoding="utf-8"))
+        self.assertEqual(rec_none["qa"]["lyric_safe_margin"]["mode"], "none")
+        self.assertFalse(rec_none["qa"]["lyric_safe_margin"]["checked"])
+
+    def test_p2_4_missing_or_unknown_cli_args_exit_1_not_2(self) -> None:
+        cases = [
+            ("hybrid-render", "--workspace", str(self.ws), "--job", "jobs/x.json"),  # missing --receipt
+            ("hybrid-render", "--workspace", str(self.ws), "--receipt", "outputs/r.json"),  # missing --job
+            ("hybrid-render", "--job", "jobs/x.json", "--receipt", "outputs/r.json"),  # missing --workspace
+            ("hybrid-render", "--workspace", str(self.ws), "--job", "jobs/x.json", "--receipt", "outputs/r.json", "--bogus"),
+            ("music-analyze", "--workspace", str(self.ws), "--audio", "inputs/demo_3s.wav"),  # missing --out
+            ("music-analyze", "--workspace", str(self.ws), "--out", "work/t.json"),  # missing --audio
+            ("music-analyze", "--workspace", str(self.ws), "--audio", "inputs/demo_3s.wav", "--out", "work/t.json", "--fps", "notanint"),
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv):
+                proc = _run_avs(*argv)
+                self.assertEqual(proc.returncode, 1, f"Expected exit 1, got {proc.returncode}: {proc.stderr}")
 
 
 if __name__ == "__main__":
