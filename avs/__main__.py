@@ -149,6 +149,7 @@ _COMMAND_POSITIONALS = {
     "editorial": ("brief", "catalog", "output"),
     "music-analyze": (),
     "hybrid-render": (),
+    "mv-eval": (),
 }
 _COMMAND_PATH_OPTIONS = {
     "--preview": "preview",
@@ -611,10 +612,15 @@ def main(argv=None):
     hybrid_render_p.add_argument("--job", required=True)
     hybrid_render_p.add_argument("--receipt", required=True)
     hybrid_render_p.receipt_exit_code = 1
-    if _recognized_command(argv) in ("music-analyze", "hybrid-render"):
+    mv_eval_p = commands.add_parser("mv-eval", allow_abbrev=False)
+    for flag in ("workspace", "bundle", "video", "out"):
+        mv_eval_p.add_argument("--" + flag, required=True)
+    mv_eval_p.receipt_exit_code = 1
+    if _recognized_command(argv) in ("music-analyze", "hybrid-render", "mv-eval"):
         parser.receipt_exit_code = 1
     option_metadata = _option_metadata(commands.choices)
-    raw_receipt = _extract_receipt_path(argv, option_metadata)
+    raw_receipt = (None if _recognized_command(argv) == "mv-eval"
+                   else _extract_receipt_path(argv, option_metadata))
 
     receipt_arg = raw_receipt
     if receipt_arg is not None:
@@ -652,6 +658,18 @@ def main(argv=None):
             subparser.receipt_exit_code = 1
 
     args = parser.parse_args(argv)
+    if args.command == "mv-eval":
+        from .mv_eval import evaluate
+        try:
+            record, code = evaluate(args.workspace, args.bundle, args.video, args.out)
+        except (OSError, ValueError, ArithmeticError, RecursionError, subprocess.SubprocessError,
+                EOFError, KeyError, IndexError, TypeError) as exc:
+            parser.exit(1, f"mv-eval failed: {exc}\n")
+        print(json.dumps({"record_id": record["record_id"], "exit_code": code,
+                          "result": record["l0"]["result"], "out": args.out}))
+        if code:
+            parser.exit(code)
+        return
     receipt_file = getattr(args, "receipt_file", None)
     protected_paths, owned_directories = _command_protection(args)
     if receipt_file is not None:

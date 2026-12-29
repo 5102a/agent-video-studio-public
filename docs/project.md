@@ -62,3 +62,11 @@ python -B -m avs hybrid-render --workspace WORKSPACE --job jobs/mv.json --receip
 - 第 k 帧读取片段内第 `floor(k × speed)` 帧。变速后若仍短于目标，`once` 失败，`loop` 循环，`ping_pong` 在两端折返且不重复端点，`hold_last` 停在末帧。回放临时文件按镜头释放。调色中的曝光倍率为 `2 ** exposure_ev`，色调按各 RGB 通道乘以 `0.8 + 0.2 × 通道值 / 255`，白色为中性。
 - 两路视频共用静态叠层及转场，只有正片叠加动态歌词。交付前检查每个 MP4 的 `comment` 与回执中对应角色的 `plan_stamp`，并核对文件 SHA-256。`avs.contracts.hybrid_plan_stamp(role, input_digests)` 可从实测输入摘要重算角色戳。旧版共用同一戳的正净版需重新渲染才能获得可验证的新文件。
 - 退出码 0 表示通过技术质检，2 表示需按 `qa.rework_shots` 复查，1 表示输入或执行失败。若工作区根目录或回执路径不安全，则不写回执。
+
+## 离线 MV 评测
+
+使用独立的 [MV 评测协议](mv-eval.md) 检查已编码的成片。评测读取冻结的制作证据、母带和同时间轴背景。命令会写入一个全新回执，保留失败事件、时间码和缺测原因。
+
+~~~sh
+python -B -m avs mv-eval --workspace WORKSPACE --bundle jobs/eval.json --video outputs/mv.mp4 --out outputs/qc.json
+~~~
