@@ -86,15 +86,53 @@ def _inspect(path):
     frames, samples = _decode(path, video, audio, fps)
     # Stream copy hashes the compressed packet payloads, independently per track.
     # Codec initialization data (SPS/PPS and AAC configuration) is stored separately.
-    hashes = media._run("ffmpeg", "-nostdin", "-xerror", *_MOV, "-i", path, *_MAP,
-                        "-f", "streamhash", "-hash", "sha256", "-").splitlines()
-    if len(hashes) != len(streams) or any(
-            not re.fullmatch(f"{i},{kind},SHA256=[0-9a-f]{{64}}".encode(), line)
-            for i, (kind, line) in enumerate(zip("va", hashes))):
-        raise ValueError("missing compressed stream hash")
+    raw_hashes = media._run("ffmpeg", "-nostdin", "-xerror", *_MOV, "-i", path, *_MAP,
+                            "-f", "streamhash", "-hash", "sha256", "-")
+    hashes = _parse_stream_hashes(raw_hashes, len(streams))
     spec = {"width": video["width"], "height": video["height"], "fps": fps}
     clock = (audio["duration_ts"], samples) if audio else None
     return spec, frames, clock, hashes, [s["extradata_hash"] for s in streams]
+
+
+def _parse_stream_hashes(raw: bytes, stream_count: int) -> list[bytes]:
+    """Parse FFmpeg streamhash output across format_version 1 and 2 (FFmpeg 9.1+)."""
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    expected_kinds = "va"[:stream_count]
+    if len(lines) == stream_count and all(
+        re.fullmatch(f"{i},{kind},SHA256=[0-9a-f]{{64}}".encode(), line)
+        for i, (kind, line) in enumerate(zip(expected_kinds, lines, strict=True))
+    ):
+        return lines
+    # Format version 2 uses '#' metadata headers followed by '<stream#>, <size>, <hex>'.
+    version = None
+    hash_alg = None
+    media_types: dict[int, str] = {}
+    data_lines: list[bytes] = []
+    for line in lines:
+        if line.startswith(b"#"):
+            if m := re.fullmatch(rb"#version:\s*(\d+)", line):
+                version = int(m.group(1))
+            elif m := re.fullmatch(rb"#hash:\s*([A-Za-z0-9_-]+)", line):
+                hash_alg = m.group(1).decode("ascii").upper()
+            elif m := re.fullmatch(rb"#media_type\s+(\d+):\s*([a-z]+)", line):
+                media_types[int(m.group(1))] = m.group(2).decode("ascii")
+        else:
+            data_lines.append(line)
+    expected_types = ("video", "audio")[:stream_count]
+    if (
+        version == 2
+        and hash_alg == "SHA256"
+        and len(data_lines) == stream_count
+        and all(media_types.get(i) == expected_types[i] for i in range(stream_count))
+    ):
+        normalized: list[bytes] = []
+        for i, (kind, line) in enumerate(zip(expected_kinds, data_lines, strict=True)):
+            match = re.fullmatch(rf"{i},\s*\d+,\s*([0-9a-f]{{64}})".encode(), line)
+            if not match:
+                raise ValueError("missing compressed stream hash")
+            normalized.append(f"{i},{kind},SHA256={match.group(1).decode('ascii')}".encode())
+        return normalized
+    raise ValueError("missing compressed stream hash")
 
 
 def _soundtrack(source, output, frames, fps):

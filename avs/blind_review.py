@@ -25,6 +25,7 @@ import re
 import secrets
 import shutil
 import stat
+import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -227,6 +228,19 @@ def _is_link_or_reparse(path: Path) -> bool:
     return bool(attrs & _REPARSE_ATTR)
 
 
+def _is_macos_system_alias(path: Path) -> bool:
+    """Return True only for immutable macOS root aliases (/tmp, /var, /etc -> private/*)."""
+    if sys.platform != "darwin":
+        return False
+    parts = path.parts
+    if len(parts) != 2 or parts[0] != "/" or parts[1] not in ("tmp", "var", "etc"):
+        return False
+    try:
+        return os.readlink(path) == f"private/{parts[1]}"
+    except OSError:
+        return False
+
+
 def _reject_link_chain(path: Path, *, label: str, include_missing: bool = False) -> None:
     """Reject a symlink/reparse point at `path` or any existing ancestor."""
     current = path
@@ -237,7 +251,7 @@ def _reject_link_chain(path: Path, *, label: str, include_missing: bool = False)
             break
         seen.add(key)
         if os.path.lexists(current):
-            if _is_link_or_reparse(current):
+            if _is_link_or_reparse(current) and not _is_macos_system_alias(current):
                 raise BlindReviewError(f"{label} is a symlink or reparse point")
         elif include_missing:
             # A missing leaf is acceptable for a fresh output path, but its
