@@ -1,0 +1,216 @@
+"""Shared deterministic math, palette, camera, and audio-reactive helpers for MV templates."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+TEMPLATE_CATALOG_VERSION = "1.0.0"
+TEMPLATE_VERSION = "1.0.0"
+
+
+def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
+    h = hex_color.lstrip("#")
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+
+
+def parse_palette(params: dict[str, Any]) -> list[tuple[int, int, int]]:
+    raw = params.get("palette") or ["#101830", "#2A4B8D", "#7BDFF2", "#F7F9FC"]
+    cols = [hex_to_rgb(c) for c in raw]
+    # Ensure at least 3 usable stops by deriving lighter/accent variants deterministically
+    while len(cols) < 3:
+        r, g, b = cols[-1]
+        cols.append((min(255, int(r * 0.6 + 96)), min(255, int(g * 0.6 + 108)), min(255, int(b * 0.6 + 128))))
+    return cols
+
+
+def lerp_rgb(
+    c0: tuple[int, int, int], c1: tuple[int, int, int], t: float
+) -> tuple[int, int, int]:
+    u = min(1.0, max(0.0, float(t)))
+    return (
+        int(round(c0[0] + (c1[0] - c0[0]) * u)),
+        int(round(c0[1] + (c1[1] - c0[1]) * u)),
+        int(round(c0[2] + (c1[2] - c0[2]) * u)),
+    )
+
+
+def ensure_nonblack_bg(rgb: tuple[int, int, int], floor: int = 24) -> tuple[int, int, int]:
+    """Keep background tones softly lifted above the black-frame QA threshold."""
+    luma = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
+    if luma >= floor:
+        return rgb
+    bump = int(math.ceil(floor - luma))
+    return (min(255, rgb[0] + bump), min(255, rgb[1] + bump), min(255, rgb[2] + bump))
+
+
+def reactive_value(params: dict[str, Any], audio_state: dict[str, float]) -> float:
+    ar = params.get("audio_reactive")
+    if isinstance(ar, dict):
+        if not ar.get("enabled", True):
+            return 0.0
+        source = str(ar.get("source", "rms"))
+        gain = float(ar.get("gain", 1.0))
+    else:
+        source = "rms"
+        gain = 1.0
+    base = float(audio_state.get(source, audio_state.get("rms", 0.35)))
+    return max(0.0, min(2.5, base * gain))
+
+
+def frame_phase(frame_idx: int, shot_len: int) -> float:
+    if shot_len <= 1:
+        return 0.0
+    return max(0.0, min(1.0, frame_idx / float(shot_len - 1)))
+
+
+def smoothstep(u: float) -> float:
+    x = max(0.0, min(1.0, u))
+    return x * x * (3.0 - 2.0 * x)
+
+
+def resize_rgb_array(arr: np.ndarray, width: int, height: int) -> np.ndarray:
+    img = Image.fromarray(arr, mode="RGB")
+    if img.size != (width, height):
+        img = img.resize((width, height), Image.Resampling.BILINEAR)
+    return np.asarray(img, dtype=np.uint8)
+
+
+def apply_camera_motion(
+    rgb: np.ndarray,
+    params: dict[str, Any],
+    phase: float,
+    beat_pulse: float = 0.0,
+) -> np.ndarray:
+    cam = params.get("camera")
+    if not isinstance(cam, dict):
+        return rgb
+    motion = cam.get("motion", "static")
+    amount = float(cam.get("amount", 0.0))
+    if motion == "static" or amount <= 1e-4:
+        return rgb
+    h, w = rgb.shape[:2]
+    amt = min(0.45, max(0.0, amount))
+    eased = smoothstep(phase)
+
+    if motion == "push_in":
+        zoom = 1.0 + amt * eased + 0.015 * beat_pulse
+        dx, dy = 0.0, 0.0
+    elif motion == "pull_out":
+        zoom = 1.0 + amt * (1.0 - eased) + 0.015 * beat_pulse
+        dx, dy = 0.0, 0.0
+    elif motion == "pan_left":
+        zoom = 1.0 + amt
+        dx = (0.5 - eased) * amt * 0.85
+        dy = 0.0
+    elif motion == "pan_right":
+        zoom = 1.0 + amt
+        dx = (eased - 0.5) * amt * 0.85
+        dy = 0.0
+    elif motion == "drift":
+        zoom = 1.0 + amt * 0.75 + 0.01 * beat_pulse
+        dx = math.sin(phase * math.tau * 0.5) * amt * 0.35
+        dy = math.cos(phase * math.tau * 0.5) * amt * 0.25
+    else:
+        return rgb
+
+    crop_w = max(2, int(round(w / zoom)))
+    crop_h = max(2, int(round(h / zoom)))
+    cx = w * (0.5 + dx)
+    cy = h * (0.5 + dy)
+    x0 = int(round(max(0.0, min(w - crop_w, cx - crop_w / 2.0))))
+    y0 = int(round(max(0.0, min(h - crop_h, cy - crop_h / 2.0))))
+    img = Image.fromarray(rgb, mode="RGB").crop((x0, y0, x0 + crop_w, y0 + crop_h))
+    img = img.resize((w, h), Image.Resampling.BILINEAR)
+    return np.asarray(img, dtype=np.uint8)
+
+
+def apply_post_effects(
+    rgb: np.ndarray,
+    params: dict[str, Any],
+    frame_idx: int,
+) -> np.ndarray:
+    """Apply optional vignette and deterministic grain (grain defaults to 0.0)."""
+    grain = float(params.get("grain", 0.0))
+    vignette = float(params.get("vignette", 0.18))
+    if grain <= 1e-5 and vignette <= 1e-5:
+        return rgb
+    h, w = rgb.shape[:2]
+    out = rgb.astype(np.float32)
+    if vignette > 1e-5:
+        yy = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
+        xx = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
+        r2 = np.clip((xx * xx + yy * yy) * 0.5, 0.0, 1.4)
+        mask = np.clip(1.0 - vignette * 0.55 * (r2 ** 1.3), 0.35, 1.0)
+        out *= mask[:, :, None]
+    if grain > 1e-5:
+        seed = int(params.get("seed", 0))
+        rng = np.random.default_rng((seed * 1000003 + frame_idx * 9176 + 17) & 0xFFFFFFFF)
+        # Fast quarter-res tile noise upscaled smoothly or direct int noise
+        noise = rng.normal(0.0, grain * 14.0, size=(h, w, 1)).astype(np.float32)
+        out += noise
+    return np.clip(out, 0.0, 255.0).astype(np.uint8)
+
+
+def vertical_gradient_field(
+    small_w: int,
+    small_h: int,
+    top_rgb: tuple[int, int, int],
+    bottom_rgb: tuple[int, int, int],
+) -> np.ndarray:
+    t = np.linspace(0.0, 1.0, small_h, dtype=np.float32)[:, None, None]
+    c0 = np.array(top_rgb, dtype=np.float32)[None, None, :]
+    c1 = np.array(bottom_rgb, dtype=np.float32)[None, None, :]
+    grad = c0 * (1.0 - t) + c1 * t
+    return np.broadcast_to(grad, (small_h, small_w, 3)).copy()
+
+
+def load_pil_font(font_path: str | None, size_px: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    if font_path:
+        try:
+            return ImageFont.truetype(font_path, size=max(12, int(size_px)))
+        except OSError:
+            pass
+    # Try bundled or standard macOS/Linux fallback fonts safely
+    candidates = [
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ]
+    for path in candidates:
+        try:
+            return ImageFont.truetype(path, size=max(12, int(size_px)))
+        except OSError:
+            continue
+    return ImageFont.load_default(size=max(12, int(size_px)))
+
+
+def draw_centered_text(
+    draw: ImageDraw.ImageDraw,
+    center: tuple[float, float],
+    text: str,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    fill: tuple[int, int, int, int],
+    *,
+    stroke_width: int = 0,
+    stroke_fill: tuple[int, int, int, int] = (0, 0, 0, 200),
+) -> tuple[int, int, int, int]:
+    bbox = draw.textbbox((0, 0), text, font=font, stroke_width=stroke_width)
+    tw = bbox[2] - bbox[0]
+    th = bbox[3] - bbox[1]
+    x = center[0] - tw / 2.0 - bbox[0]
+    y = center[1] - th / 2.0 - bbox[1]
+    draw.text(
+        (x, y),
+        text,
+        font=font,
+        fill=fill,
+        stroke_width=stroke_width,
+        stroke_fill=stroke_fill if stroke_width > 0 else None,
+    )
+    return (int(x + bbox[0]), int(y + bbox[1]), int(x + bbox[2]), int(y + bbox[3]))

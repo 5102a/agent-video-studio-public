@@ -1,0 +1,519 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-video-studio.local/schemas/render_artifact_receipt.v1.schema.json",
+  "title": "AVS Render Artifact Receipt Contract (v1)",
+  "description": "Frozen AVS-to-ACP structured render & QA receipt aligned with avs.receipt.v1 exit semantics and 80ms beat-cut hard-gate discipline. Integer millisecond/frame/Hz units, unified artifacts[] array, zero absolute local paths.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "job_id",
+    "project_id",
+    "idempotency_key",
+    "input_job_sha256",
+    "timeline_sha256",
+    "render_mode",
+    "paid",
+    "status",
+    "exit_code",
+    "started_at",
+    "finished_at",
+    "next_action",
+    "errors",
+    "artifacts",
+    "media_probe",
+    "qa",
+    "reproducibility"
+  ],
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "safe_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "shot_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "safe_relpath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 260,
+      "pattern": "^(?!/)(?!.*://)(?!.*\\\\)(?!.*:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*(?:^|/)\\.(?:/|$))(?!.*//)[A-Za-z0-9._/-]*[A-Za-z0-9_-]$"
+    },
+    "frame_range": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "integer", "minimum": 0 },
+        { "type": "integer", "minimum": 1 }
+      ],
+      "minItems": 2,
+      "maxItems": 2,
+      "items": false
+    },
+    "time_range_ms": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "integer", "minimum": 0 },
+        { "type": "integer", "minimum": 1 }
+      ],
+      "minItems": 2,
+      "maxItems": 2,
+      "items": false
+    },
+    "artifact_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "relpath",
+        "size_bytes",
+        "sha256"
+      ],
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": [
+            "final_mv",
+            "clean_mv",
+            "shot_clip",
+            "preview_thumbnail",
+            "contact_sheet"
+          ]
+        },
+        "relpath": { "$ref": "#/$defs/safe_relpath" },
+        "size_bytes": { "type": "integer", "minimum": 1 },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "plan_stamp": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^avs(?:-hybrid)?-v1:[0-9a-f]{64}$"
+            },
+            { "type": "null" }
+          ]
+        },
+        "shot_id": {
+          "oneOf": [
+            { "$ref": "#/$defs/shot_id" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "error_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "message", "retryable"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z][a-z0-9_.-]{0,63}$" },
+        "severity": { "type": "string", "enum": ["warning", "blocker"] },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "retryable": { "type": "boolean" },
+        "shot_id": {
+          "oneOf": [
+            { "$ref": "#/$defs/shot_id" },
+            { "type": "null" }
+          ]
+        },
+        "detail": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Za-z0-9._-]{1,64}$": {
+              "type": ["string", "number", "integer", "boolean", "null"]
+            }
+          }
+        }
+      }
+    },
+    "beat_outlier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["shot_id", "cut_frame", "nearest_beat_frame", "offset_ms"],
+      "properties": {
+        "shot_id": { "$ref": "#/$defs/shot_id" },
+        "cut_frame": { "type": "integer", "minimum": 0 },
+        "nearest_beat_frame": { "type": "integer", "minimum": 0 },
+        "offset_ms": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "rework_shot_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["shot_id", "severity", "reasons", "frame_range", "detail"],
+      "properties": {
+        "shot_id": { "$ref": "#/$defs/shot_id" },
+        "severity": { "type": "string", "enum": ["warning", "blocker"] },
+        "reasons": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "beat_sync_exceeded",
+              "black_frame",
+              "freeze_frame",
+              "flash_frame",
+              "silence_gap",
+              "lyric_overflow",
+              "decode_error",
+              "asset_hash_mismatch",
+              "manual_review"
+            ]
+          }
+        },
+        "frame_range": { "$ref": "#/$defs/frame_range" },
+        "detail": { "type": "string", "minLength": 1, "maxLength": 512 }
+      }
+    },
+    "template_usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["template_id", "template_version", "shot_count"],
+      "properties": {
+        "template_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "template_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "shot_count": { "type": "integer", "minimum": 1 }
+      }
+    }
+  },
+  "properties": {
+    "schema_version": { "const": "render_artifact_receipt.v1" },
+    "job_id": { "$ref": "#/$defs/safe_id" },
+    "project_id": { "$ref": "#/$defs/safe_id" },
+    "idempotency_key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$"
+    },
+    "input_job_sha256": {
+      "oneOf": [
+        { "$ref": "#/$defs/sha256" },
+        { "type": "null" }
+      ]
+    },
+    "timeline_sha256": {
+      "oneOf": [
+        { "$ref": "#/$defs/sha256" },
+        { "type": "null" }
+      ]
+    },
+    "render_mode": {
+      "type": "string",
+      "enum": ["code_motion", "ai_video", "hybrid_composite"]
+    },
+    "paid": {
+      "type": "boolean"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["ok", "failed", "needs_review"]
+    },
+    "exit_code": {
+      "type": "integer",
+      "enum": [0, 1, 2]
+    },
+    "started_at": { "type": "string", "format": "date-time" },
+    "finished_at": { "type": "string", "format": "date-time" },
+    "next_action": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "errors": {
+      "type": "array",
+      "maxItems": 256,
+      "items": { "$ref": "#/$defs/error_item" }
+    },
+    "artifacts": {
+      "type": "array",
+      "maxItems": 512,
+      "items": { "$ref": "#/$defs/artifact_item" }
+    },
+    "media_probe": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "frame_count",
+            "fps_int",
+            "avg_fps",
+            "width",
+            "height",
+            "duration_ms",
+            "video_codec",
+            "audio_codec",
+            "audio_sample_rate_hz",
+            "audio_channels",
+            "pix_fmt",
+            "color_space",
+            "integrated_lufs",
+            "true_peak_dbtp"
+          ],
+          "properties": {
+            "frame_count": { "type": "integer", "minimum": 1 },
+            "fps_int": { "type": "integer", "minimum": 1, "maximum": 120 },
+            "avg_fps": { "type": "number", "exclusiveMinimum": 0.0, "maximum": 240.0 },
+            "width": { "type": "integer", "minimum": 2, "maximum": 4096, "multipleOf": 2 },
+            "height": { "type": "integer", "minimum": 2, "maximum": 4096, "multipleOf": 2 },
+            "duration_ms": { "type": "integer", "minimum": 1 },
+            "video_codec": { "type": "string", "minLength": 1, "maxLength": 32 },
+            "audio_codec": { "type": ["string", "null"], "minLength": 1, "maxLength": 32 },
+            "audio_sample_rate_hz": { "type": ["integer", "null"], "minimum": 8000, "maximum": 192000 },
+            "audio_channels": { "type": ["integer", "null"], "minimum": 1, "maximum": 8 },
+            "pix_fmt": { "type": "string", "minLength": 1, "maxLength": 32 },
+            "color_space": { "type": ["string", "null"], "minLength": 1, "maxLength": 32 },
+            "color_primaries": { "type": ["string", "null"], "minLength": 1, "maxLength": 32 },
+            "color_transfer": { "type": ["string", "null"], "minLength": 1, "maxLength": 32 },
+            "integrated_lufs": { "type": ["number", "null"], "minimum": -70.0, "maximum": 0.0 },
+            "true_peak_dbtp": { "type": ["number", "null"], "minimum": -96.0, "maximum": 6.0 },
+            "pcm_sha256": {
+              "oneOf": [
+                { "$ref": "#/$defs/sha256" },
+                { "type": "null" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "qa": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verify_ok",
+        "beat_cut_sync",
+        "anomalies",
+        "lyric_safe_margin",
+        "unchecked",
+        "rework_shots"
+      ],
+      "properties": {
+        "verify_ok": { "type": "boolean" },
+        "beat_cut_sync": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "threshold_ms",
+            "cuts_evaluated",
+            "max_offset_ms",
+            "mean_offset_ms",
+            "pass",
+            "outliers"
+          ],
+          "properties": {
+            "threshold_ms": { "type": "integer", "minimum": 1 },
+            "cuts_evaluated": { "type": "integer", "minimum": 0 },
+            "max_offset_ms": { "type": ["integer", "null"], "minimum": 0 },
+            "mean_offset_ms": { "type": ["integer", "null"], "minimum": 0 },
+            "p95_offset_ms": { "type": ["integer", "null"], "minimum": 0 },
+            "pass": { "type": "boolean" },
+            "outliers": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/beat_outlier" }
+            }
+          }
+        },
+        "anomalies": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["black_frames", "freeze_frames", "silence_gaps", "flash_frames"],
+          "properties": {
+            "black_frames": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["detected", "count", "max_consecutive", "ranges"],
+              "properties": {
+                "detected": { "type": "boolean" },
+                "count": { "type": "integer", "minimum": 0 },
+                "max_consecutive": { "type": "integer", "minimum": 0 },
+                "ranges": { "type": "array", "items": { "$ref": "#/$defs/frame_range" } }
+              }
+            },
+            "freeze_frames": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["detected", "count", "max_duration_ms", "shot_ids"],
+              "properties": {
+                "detected": { "type": "boolean" },
+                "count": { "type": "integer", "minimum": 0 },
+                "max_duration_ms": { "type": "integer", "minimum": 0 },
+                "shot_ids": { "type": "array", "items": { "$ref": "#/$defs/shot_id" } }
+              }
+            },
+            "silence_gaps": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["detected", "count", "max_duration_ms", "ranges_ms"],
+              "properties": {
+                "detected": { "type": "boolean" },
+                "count": { "type": "integer", "minimum": 0 },
+                "max_duration_ms": { "type": "integer", "minimum": 0 },
+                "ranges_ms": { "type": "array", "items": { "$ref": "#/$defs/time_range_ms" } }
+              }
+            },
+            "flash_frames": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["detected", "count", "frames"],
+              "properties": {
+                "detected": { "type": "boolean" },
+                "count": { "type": "integer", "minimum": 0 },
+                "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
+              }
+            }
+          }
+        },
+        "lyric_safe_margin": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "checked",
+            "mode",
+            "pass",
+            "min_horizontal_margin_ratio",
+            "min_vertical_margin_ratio",
+            "overflow_line_ids"
+          ],
+          "properties": {
+            "checked": { "type": "boolean" },
+            "mode": { "type": "string", "enum": ["overlay_layer", "ass_burnin", "none"] },
+            "pass": { "type": ["boolean", "null"] },
+            "min_horizontal_margin_ratio": { "type": ["number", "null"], "minimum": 0.0, "maximum": 0.5 },
+            "min_vertical_margin_ratio": { "type": ["number", "null"], "minimum": 0.0, "maximum": 0.5 },
+            "overflow_line_ids": { "type": "array", "items": { "$ref": "#/$defs/safe_id" } }
+          }
+        },
+        "unchecked": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "rework_shots": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/rework_shot_item" }
+        }
+      }
+    },
+    "reproducibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "avs_version",
+        "template_catalog_version",
+        "templates_used",
+        "input_digests",
+        "ffmpeg_version",
+        "ffprobe_version",
+        "python_version",
+        "platform",
+        "render_elapsed_ms",
+        "peak_temp_disk_mb",
+        "temp_cache_cleaned"
+      ],
+      "properties": {
+        "avs_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "template_catalog_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "templates_used": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/template_usage" }
+        },
+        "input_digests": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Za-z0-9._:/-]{1,128}$": { "$ref": "#/$defs/sha256" }
+          }
+        },
+        "ffmpeg_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ffprobe_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "python_version": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "platform": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "render_elapsed_ms": { "type": "integer", "minimum": 0 },
+        "peak_temp_disk_mb": { "type": "number", "minimum": 0.0 },
+        "temp_cache_cleaned": { "type": "boolean" }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["status"],
+        "properties": { "status": { "const": "ok" } }
+      },
+      "then": {
+        "properties": {
+          "exit_code": { "const": 0 },
+          "input_job_sha256": { "type": "string" },
+          "timeline_sha256": { "type": "string" },
+          "errors": {
+            "not": {
+              "contains": {
+                "required": ["severity"],
+                "properties": { "severity": { "const": "blocker" } }
+              }
+            }
+          },
+          "artifacts": {
+            "minItems": 1,
+            "contains": {
+              "required": ["role"],
+              "properties": { "role": { "const": "final_mv" } }
+            },
+            "minContains": 1
+          },
+          "media_probe": { "not": { "type": "null" } },
+          "qa": {
+            "properties": {
+              "verify_ok": { "const": true },
+              "beat_cut_sync": { "properties": { "pass": { "const": true } } },
+              "rework_shots": { "maxItems": 0 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["status"],
+        "properties": { "status": { "const": "failed" } }
+      },
+      "then": {
+        "properties": {
+          "exit_code": { "const": 1 },
+          "next_action": { "type": "string", "minLength": 1 },
+          "errors": { "minItems": 1 }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["status"],
+        "properties": { "status": { "const": "needs_review" } }
+      },
+      "then": {
+        "properties": {
+          "exit_code": { "const": 2 },
+          "next_action": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["render_mode"],
+        "properties": { "render_mode": { "const": "code_motion" } }
+      },
+      "then": {
+        "properties": {
+          "paid": { "const": false }
+        }
+      }
+    }
+  ]
+}

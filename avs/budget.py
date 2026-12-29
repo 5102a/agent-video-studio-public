@@ -14,6 +14,7 @@ import platform
 import re
 import shutil
 import stat
+import sys
 from datetime import UTC, datetime
 from decimal import ROUND_CEILING, Decimal, localcontext
 from pathlib import Path
@@ -504,7 +505,7 @@ def _validated_existing_path(path: str | os.PathLike[str], *, label: str = "path
             raise BudgetError(
                 f"{label} cannot be inspected: {_public_path(raw)}"
             ) from exc
-        if _is_reparse_stat(info):
+        if _is_reparse_stat(info) and not _is_macos_system_alias(current):
             raise BudgetError(
                 f"{label} or parent is a symlink/reparse point: {_public_path(current)}"
             )
@@ -600,6 +601,8 @@ def _probe_available_memory_bytes() -> int | None:
                 return None
             value = int(status.ullAvailPhys)
             return value if 0 <= value <= MAX_MEMORY_BYTES else None
+        if sys.platform == "darwin":
+            return _probe_darwin_available_memory_bytes()
         proc_meminfo = Path("/proc/meminfo")
         if proc_meminfo.is_file():
             with proc_meminfo.open("r", encoding="ascii") as stream:
@@ -786,6 +789,77 @@ def require_start_budget(
     return report
 
 
+def _probe_darwin_available_memory_bytes() -> int | None:
+    """Query macOS available physical memory via Mach host_statistics64."""
+    import ctypes
+    import ctypes.util
+
+    libc_name = ctypes.util.find_library("c")
+    if not libc_name:
+        return None
+    libc = ctypes.CDLL(libc_name)
+
+    class VMStatistics64(ctypes.Structure):
+        _fields_ = [
+            ("free_count", ctypes.c_uint32),
+            ("active_count", ctypes.c_uint32),
+            ("inactive_count", ctypes.c_uint32),
+            ("wire_count", ctypes.c_uint32),
+            ("zero_fill_count", ctypes.c_uint64),
+            ("reactivations", ctypes.c_uint64),
+            ("pageins", ctypes.c_uint64),
+            ("pageouts", ctypes.c_uint64),
+            ("faults", ctypes.c_uint64),
+            ("cow_faults", ctypes.c_uint64),
+            ("lookups", ctypes.c_uint64),
+            ("hits", ctypes.c_uint64),
+            ("purges", ctypes.c_uint64),
+            ("purgeable_count", ctypes.c_uint32),
+            ("speculative_count", ctypes.c_uint32),
+            ("decompressions", ctypes.c_uint64),
+            ("compressions", ctypes.c_uint64),
+            ("swapins", ctypes.c_uint64),
+            ("swapouts", ctypes.c_uint64),
+            ("compressor_page_count", ctypes.c_uint32),
+            ("throttled_count", ctypes.c_uint32),
+            ("external_page_count", ctypes.c_uint32),
+            ("internal_page_count", ctypes.c_uint32),
+            ("total_uncompressed_pages_in_compressor", ctypes.c_uint64),
+        ]
+
+    host_vm_info64 = 4
+    count = ctypes.c_uint32(ctypes.sizeof(VMStatistics64) // 4)
+    stats = VMStatistics64()
+    libc.mach_host_self.restype = ctypes.c_uint32
+    libc.host_statistics64.argtypes = [
+        ctypes.c_uint32,
+        ctypes.c_int,
+        ctypes.POINTER(VMStatistics64),
+        ctypes.POINTER(ctypes.c_uint32),
+    ]
+    libc.host_statistics64.restype = ctypes.c_int
+    if libc.host_statistics64(
+        libc.mach_host_self(), host_vm_info64, ctypes.byref(stats), ctypes.byref(count)
+    ) != 0:
+        return None
+    page_size = int(os.sysconf("SC_PAGE_SIZE"))
+    value = int(stats.free_count + stats.inactive_count) * page_size
+    return value if 0 <= value <= MAX_MEMORY_BYTES else None
+
+
+def _is_macos_system_alias(path: Path) -> bool:
+    """Return True only for immutable macOS root aliases (/tmp, /var, /etc -> private/*)."""
+    if sys.platform != "darwin":
+        return False
+    parts = path.parts
+    if len(parts) != 2 or parts[0] != "/" or parts[1] not in ("tmp", "var", "etc"):
+        return False
+    try:
+        return os.readlink(path) == f"private/{parts[1]}"
+    except OSError:
+        return False
+
+
 def _is_reparse_stat(info: os.stat_result) -> bool:
     if stat.S_ISLNK(info.st_mode):
         return True
@@ -848,9 +922,12 @@ def _checked_root(cache_root: str | os.PathLike[str]) -> Path:
             )
         info = os.lstat(current)
         if _is_reparse_stat(info):
-            raise BudgetError(
-                f"cache_root or parent is a symlink/reparse point: {part}"
-            )
+            if _is_macos_system_alias(current):
+                info = os.stat(current)
+            else:
+                raise BudgetError(
+                    f"cache_root or parent is a symlink/reparse point: {part}"
+                )
         final_info = info
     if final_info is None or not stat.S_ISDIR(final_info.st_mode):
         raise BudgetError(

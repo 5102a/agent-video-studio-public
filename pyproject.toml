@@ -16,17 +16,18 @@ dependencies = []
 [project.optional-dependencies]
 art = ["Pillow>=10.1", "numpy>=1.26"]
 dusk = ["Pillow>=10.1", "numpy>=1.26", "scipy>=1.11", "opencv-python-headless>=5.1.0.95"]
+music = ["librosa>=1.0", "soundfile>=0.12"]
 
 [project.scripts]
 avs = "avs.__main__:main"
 
 [tool.setuptools]
-packages = ["avs", "avs.art"]
+packages = ["avs", "avs.art", "avs.mv_templates"]
 
 [tool.ruff]
 target-version = "py311"
 line-length = 100
 
 [tool.setuptools.package-data]
-avs = ["web/*.html", "web/*.css", "web/*.js", "voice.ps1"]
+avs = ["web/*.html", "web/*.css", "web/*.js", "voice.ps1", "schemas/*.schema.json"]
 "avs.art" = ["*.json", "*.html"]

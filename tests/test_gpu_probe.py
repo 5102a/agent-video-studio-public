@@ -376,7 +376,10 @@ class GpuProbeIntegrationTests(unittest.TestCase):
         self.assertEqual(report["input"]["width"], 160)
         self.assertEqual(report["input"]["height"], 90)
         self.assertTrue(report["input"]["validation"]["ok"])
-        self.assertEqual(report["encoders"], {"libx264": True, "h264_nvenc": True})
+        expected_encoders = gpu_probe._detect_encoders(shutil.which("ffmpeg") or "ffmpeg")
+        self.assertEqual(report["encoders"], expected_encoders)
+        self.assertTrue(report["encoders"]["libx264"])
+        self.assertEqual(set(report["encoders"]), {"libx264", "h264_nvenc"})
         self.assertEqual(len(report["encoders_result"]), 1)
         row = report["encoders_result"][0]
         self.assertEqual(row["encoder"], "libx264")

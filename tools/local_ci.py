@@ -370,7 +370,7 @@ def preflight_step(
         "stderr_summary": _sanitize(stderr),
     }
     if manifest is not None:
-        step["provenance_manifest"] = str(manifest)
+        step["provenance_manifest"] = str(_preflight_manifest_path(manifest))
     if root.resolve() != REPO_ROOT.resolve():
         step["root"] = str(root)
     _attach_preflight_summary(step, receipt, parse_error=parse_error)

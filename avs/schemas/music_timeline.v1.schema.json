@@ -1,0 +1,426 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-video-studio.local/schemas/music_timeline.v1.schema.json",
+  "title": "AVS Music Timeline Contract (v1)",
+  "description": "Frozen deterministic offline audio analysis output emitted by AVS for beat-synced, section-aware, lyric-synchronized MV assembly. Strictly offline, integer millisecond/frame/sample/Hz units, zero external URLs or local absolute paths.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generator",
+    "audio",
+    "timing",
+    "beats",
+    "downbeats",
+    "energy_curve",
+    "sections",
+    "lyrics"
+  ],
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "64-character lowercase hexadecimal SHA-256 digest."
+    },
+    "safe_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+      "description": "Portable identifier without path separators or whitespace."
+    },
+    "safe_relpath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 260,
+      "pattern": "^(?!/)(?!.*://)(?!.*\\\\)(?!.*:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*(?:^|/)\\.(?:/|$))(?!.*//)[A-Za-z0-9._/-]*[A-Za-z0-9_-]$",
+      "description": "Portable workspace-relative POSIX path without leading slash, drive prefix, URI scheme, backslash, or parent traversal."
+    },
+    "section_label": {
+      "type": "string",
+      "enum": [
+        "intro",
+        "verse",
+        "pre_chorus",
+        "chorus",
+        "bridge",
+        "interlude",
+        "outro"
+      ]
+    },
+    "unit_interval": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 1.0
+    },
+    "tempo_segment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start_ms",
+        "end_ms",
+        "start_frame",
+        "end_frame",
+        "bpm",
+        "confidence"
+      ],
+      "properties": {
+        "start_ms": { "type": "integer", "minimum": 0 },
+        "end_ms": { "type": "integer", "minimum": 1 },
+        "start_frame": { "type": "integer", "minimum": 0 },
+        "end_frame": { "type": "integer", "minimum": 1 },
+        "bpm": { "type": "number", "minimum": 20.0, "maximum": 300.0 },
+        "confidence": { "$ref": "#/$defs/unit_interval" }
+      }
+    },
+    "beat_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "time_ms",
+        "frame",
+        "bar_index",
+        "beat_in_bar",
+        "is_downbeat",
+        "strength",
+        "confidence"
+      ],
+      "properties": {
+        "index": { "type": "integer", "minimum": 0 },
+        "time_ms": { "type": "integer", "minimum": 0 },
+        "frame": { "type": "integer", "minimum": 0 },
+        "bar_index": { "type": "integer", "minimum": 0 },
+        "beat_in_bar": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "is_downbeat": { "type": "boolean" },
+        "strength": { "$ref": "#/$defs/unit_interval" },
+        "confidence": { "$ref": "#/$defs/unit_interval" }
+      }
+    },
+    "downbeat_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bar_index",
+        "beat_index",
+        "time_ms",
+        "frame",
+        "confidence"
+      ],
+      "properties": {
+        "bar_index": { "type": "integer", "minimum": 0 },
+        "beat_index": { "type": "integer", "minimum": 0 },
+        "time_ms": { "type": "integer", "minimum": 0 },
+        "frame": { "type": "integer", "minimum": 0 },
+        "confidence": { "$ref": "#/$defs/unit_interval" }
+      }
+    },
+    "section_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "start_ms",
+        "end_ms",
+        "start_frame",
+        "end_frame",
+        "mean_energy"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/safe_id" },
+        "label": { "$ref": "#/$defs/section_label" },
+        "start_ms": { "type": "integer", "minimum": 0 },
+        "end_ms": { "type": "integer", "minimum": 1 },
+        "start_frame": { "type": "integer", "minimum": 0 },
+        "end_frame": { "type": "integer", "minimum": 1 },
+        "mean_energy": { "$ref": "#/$defs/unit_interval" },
+        "peak_energy": { "$ref": "#/$defs/unit_interval" },
+        "confidence": { "$ref": "#/$defs/unit_interval" }
+      }
+    },
+    "lyric_word": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "start_ms",
+        "end_ms",
+        "start_frame",
+        "end_frame"
+      ],
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "start_ms": { "type": "integer", "minimum": 0 },
+        "end_ms": { "type": "integer", "minimum": 1 },
+        "start_frame": { "type": "integer", "minimum": 0 },
+        "end_frame": { "type": "integer", "minimum": 1 },
+        "confidence": { "$ref": "#/$defs/unit_interval" }
+      }
+    },
+    "lyric_line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "id",
+        "start_ms",
+        "end_ms",
+        "start_frame",
+        "end_frame",
+        "text"
+      ],
+      "properties": {
+        "index": { "type": "integer", "minimum": 1 },
+        "id": { "$ref": "#/$defs/safe_id" },
+        "start_ms": { "type": "integer", "minimum": 0 },
+        "end_ms": { "type": "integer", "minimum": 1 },
+        "start_frame": { "type": "integer", "minimum": 0 },
+        "end_frame": { "type": "integer", "minimum": 1 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "translation": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "section_id": {
+          "oneOf": [
+            { "$ref": "#/$defs/safe_id" },
+            { "type": "null" }
+          ]
+        },
+        "words": {
+          "type": "array",
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/lyric_word" }
+        }
+      }
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": "music_timeline.v1"
+    },
+    "generator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool",
+        "tool_version",
+        "backend",
+        "generated_at",
+        "config_fingerprint",
+        "config"
+      ],
+      "properties": {
+        "tool": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "tool_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "backend": {
+          "type": "string",
+          "enum": ["librosa", "avs.rhythm", "hybrid_offline"]
+        },
+        "backend_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "generated_at": { "type": "string", "format": "date-time" },
+        "config_fingerprint": { "$ref": "#/$defs/sha256" },
+        "config": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "analysis_sample_rate_hz",
+            "hop_length",
+            "hop_ms",
+            "deterministic_seed"
+          ],
+          "properties": {
+            "analysis_sample_rate_hz": { "type": "integer", "enum": [22050, 24000, 48000] },
+            "hop_length": { "type": "integer", "minimum": 64, "maximum": 4096 },
+            "hop_ms": { "type": "integer", "minimum": 1, "maximum": 1000 },
+            "frame_length": { "type": "integer", "minimum": 256, "maximum": 8192 },
+            "bpm_hint": { "type": ["number", "null"], "minimum": 20.0, "maximum": 300.0 },
+            "deterministic_seed": { "type": "integer", "minimum": 0, "maximum": 2147483647 }
+          }
+        }
+      }
+    },
+    "audio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_id",
+        "source_relpath",
+        "source_sha256",
+        "normalized_relpath",
+        "normalized_sha256",
+        "sample_rate_hz",
+        "channels",
+        "total_samples",
+        "duration_ms",
+        "loudness"
+      ],
+      "properties": {
+        "source_id": { "$ref": "#/$defs/safe_id" },
+        "source_relpath": { "$ref": "#/$defs/safe_relpath" },
+        "source_sha256": { "$ref": "#/$defs/sha256" },
+        "normalized_relpath": { "$ref": "#/$defs/safe_relpath" },
+        "normalized_sha256": { "$ref": "#/$defs/sha256" },
+        "sample_rate_hz": { "const": 48000 },
+        "channels": { "type": "integer", "minimum": 1, "maximum": 2 },
+        "total_samples": { "type": "integer", "minimum": 1, "maximum": 172800000 },
+        "duration_ms": { "type": "integer", "minimum": 1, "maximum": 3600000 },
+        "loudness": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "integrated_lufs",
+            "true_peak_dbtp",
+            "method"
+          ],
+          "properties": {
+            "integrated_lufs": { "type": ["number", "null"], "minimum": -70.0, "maximum": 0.0 },
+            "true_peak_dbtp": { "type": ["number", "null"], "minimum": -96.0, "maximum": 6.0 },
+            "lra_lu": { "type": ["number", "null"], "minimum": 0.0, "maximum": 60.0 },
+            "method": { "type": "string", "enum": ["ffmpeg_ebur128", "pcm_peak_fallback"] }
+          }
+        }
+      }
+    },
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fps",
+        "total_frames",
+        "bpm",
+        "bpm_confidence",
+        "time_signature"
+      ],
+      "properties": {
+        "fps": { "type": "integer", "minimum": 1, "maximum": 120 },
+        "total_frames": { "type": "integer", "minimum": 1, "maximum": 432000 },
+        "bpm": { "type": "number", "minimum": 20.0, "maximum": 300.0 },
+        "bpm_confidence": { "$ref": "#/$defs/unit_interval" },
+        "first_beat_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "time_signature": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["numerator", "denominator"],
+          "properties": {
+            "numerator": { "type": "integer", "minimum": 1, "maximum": 16 },
+            "denominator": { "type": "integer", "enum": [2, 4, 8, 16] }
+          }
+        },
+        "tempo_map": {
+          "type": "array",
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/tempo_segment" }
+        }
+      }
+    },
+    "beats": {
+      "type": "array",
+      "maxItems": 20000,
+      "items": { "$ref": "#/$defs/beat_event" }
+    },
+    "downbeats": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": { "$ref": "#/$defs/downbeat_event" }
+    },
+    "energy_curve": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step_ms",
+        "normalization",
+        "values"
+      ],
+      "properties": {
+        "step_ms": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "normalization": { "type": "string", "enum": ["peak_0_1", "percentile99_0_1"] },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 400000,
+          "items": { "$ref": "#/$defs/unit_interval" }
+        },
+        "onset_strength": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 400000,
+          "items": { "$ref": "#/$defs/unit_interval" }
+        },
+        "band_energy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["low", "mid", "high"],
+          "properties": {
+            "low": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/unit_interval" } },
+            "mid": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/unit_interval" } },
+            "high": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/unit_interval" } }
+          }
+        }
+      }
+    },
+    "sections": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": { "$ref": "#/$defs/section_item" }
+    },
+    "lyrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "aligned_audio_sha256",
+        "source_format",
+        "source_relpath",
+        "source_sha256",
+        "lines"
+      ],
+      "properties": {
+        "aligned_audio_sha256": { "$ref": "#/$defs/sha256" },
+        "source_format": { "type": "string", "enum": ["lrc", "srt", "none"] },
+        "source_relpath": {
+          "oneOf": [
+            { "$ref": "#/$defs/safe_relpath" },
+            { "type": "null" }
+          ]
+        },
+        "source_sha256": {
+          "oneOf": [
+            { "$ref": "#/$defs/sha256" },
+            { "type": "null" }
+          ]
+        },
+        "language": {
+          "type": ["string", "null"],
+          "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*(?:\\+[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)?$"
+        },
+        "lines": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": { "$ref": "#/$defs/lyric_line" }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["source_format"],
+            "properties": { "source_format": { "const": "none" } }
+          },
+          "then": {
+            "properties": {
+              "source_relpath": { "type": "null" },
+              "source_sha256": { "type": "null" },
+              "lines": { "maxItems": 0 }
+            }
+          },
+          "else": {
+            "properties": {
+              "source_relpath": { "type": "string" },
+              "source_sha256": { "type": "string" }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

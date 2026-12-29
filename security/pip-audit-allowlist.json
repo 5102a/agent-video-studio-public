@@ -1,0 +1,19 @@
+{
+  "schema_version": "avs.pip_audit_allowlist.v1",
+  "tool": "pip-audit 2.10.1",
+  "reviewed_at_utc": "2026-12-30T00:00:00Z",
+  "policy": "Temporary, targeted vulnerability allowlist for requirements-lock.txt. Every entry must pin exact package, version, vulnerability id, verifiable justification, and removal condition. Entries become invalid and fail closed if the pinned package version changes.",
+  "entries": [
+    {
+      "package": "pillow",
+      "version": "13.0.0",
+      "id": "CVE-2026-137940",
+      "aliases": [
+        "GHSA-rr9w-vmjp-9cg9"
+      ],
+      "reason": "Repository has zero PIL.ImageMath calls (verified across the entire codebase) and upstream Pillow has not yet published a fixed version (fix_versions is empty). Targeted waiver approved under Plan A; upgrade requirements-lock.txt and remove this entry once upstream Pillow publishes a fix.",
+      "recorded_at": "2026-12-30",
+      "removal_condition": "Remove immediately once upstream Pillow publishes a fix for CVE-2026-137940 and update requirements-lock.txt."
+    }
+  ]
+}

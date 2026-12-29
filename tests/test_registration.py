@@ -105,7 +105,7 @@ class RegistrationTests(unittest.TestCase):
                "revision": workspace.items["a"]["revisions"]["review"]}
 
         def completed_review(project, preview):
-            self.assertEqual(preview, self.workspace / row["preview"])
+            self.assertEqual(preview, (self.workspace / row["preview"]).resolve())
             preview.write_bytes(b"replacement")
             return {"frames": 1, "findings": []}
 

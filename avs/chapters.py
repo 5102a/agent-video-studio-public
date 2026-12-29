@@ -31,6 +31,7 @@ _STEP_RATIO = 4
 def _local(root, name, suffix):
     if not _relative_path(name) or Path(name).suffix.lower() != suffix:
         raise ValueError(f"expected a local relative {suffix} path")
+    root = Path(root).resolve(strict=True)
     path = (root / name).resolve(strict=True)
     if not path.is_relative_to(root) or not path.is_file():
         raise ValueError(f"expected a file inside the manifest directory: {name}")
