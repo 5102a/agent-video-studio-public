@@ -1,10 +1,12 @@
 """Frozen exchange example and negative contract checks, also runnable without extras."""
 
+import hashlib
 import importlib.util
 import json
 import unittest
+from fractions import Fraction
 
-from avs.mv_eval_contracts import BUNDLE, RECORD, _schema, validate_mv_eval_record
+from avs.mv_eval_contracts import BUNDLE, RECORD, _schema, manifest_digest, validate_mv_eval_record
 from avs.mv_eval_score import MAP, aggregate, efficiency
 
 # Delimit synthetic digest words so they cannot be mistaken for credentials.
@@ -156,6 +158,75 @@ EXAMPLE = """{
 
 
 class TestContracts(unittest.TestCase):
+    def test_manifest_integral_floats_and_preserved_types(self):
+        integer = {"protocol": {"n": 1}, "rows": [{"grid": [0, 1, -2]}]}
+        baseline = b'{"protocol":{"n":1},"rows":[{"grid":[0,1,-2]}]}'
+        self.assertEqual(manifest_digest(integer), hashlib.sha256(baseline).hexdigest())
+        decimal = {
+            "protocol": {"n": 1.0, "manifest_sha256": "ignored"},
+            "rows": [{"grid": [-0.0, 1.0, -2.0]}],
+        }
+        self.assertEqual(manifest_digest(decimal), manifest_digest(integer))
+        self.assertIs(type(decimal["rows"][0]["grid"][1]), float)
+        self.assertIn("manifest_sha256", decimal["protocol"])
+        mixed = dict(decimal, values=[True, False, 0.5, 0.0])
+        expected = baseline[:-1] + b',"values":[true,false,0.5,0]}'
+        self.assertEqual(manifest_digest(mixed), hashlib.sha256(expected).hexdigest())
+        for invalid in (float("nan"), float("inf"), -float("inf")):
+            with self.assertRaises(ValueError):
+                manifest_digest(dict(integer, values=[invalid]))
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "requires numerical detector")
+    def test_dense_flash_receipt_size(self):
+        import numpy as np
+
+        from avs.mv_eval import attribution
+        from avs.mv_eval_flash import Flash
+        from avs.mv_eval_l0 import Ledger
+        from avs.mv_eval_visual import glitches
+
+        # Use numerical matrices only. Include the other gates, L1 and per-event
+        # attribution in the serialized size, not just the detector's hit count.
+        rec = json.loads(EXAMPLE)
+        log = Ledger(
+            {
+                "protocol": {"target_duration_ms": 30000},
+                "shots": [{"id": "s", "start_ms": 0, "end_ms": 30000, "dynamic": True}],
+                "exceptions": [],
+            }
+        )
+        for check in rec["l0"]["checks"]:
+            if check["id"] not in ("G03", "G04"):
+                log.observed[check["id"]] = check["observed"]
+        scan = Flash()
+        pts = [Fraction(i, 30) for i in range(900)]
+        for i, t in enumerate(pts):
+            scan.frame(t, np.full((8, 8, 3), [255, 0, 0] if i % 2 else [225] * 3, "u1"))
+        scan.finish(log)
+        outer = [(i, i + 1) for i in range(1, 899)]
+        glitches(log, pts, [False] * 900, [0.0] + [0.7] * 899, outer)
+        rec["l0"] = log.finish()
+        rec["efficiency"]["attempts"][-1]["l0"] = rec["l0"]["result"]
+        rec["attribution"] = attribution(rec["l0"], rec["l1"]["atoms"])
+        rec["l2"] = rec["ranking"] = None
+        validate_mv_eval_record(rec)
+        if importlib.util.find_spec("jsonschema"):
+            from jsonschema import Draft202012Validator
+
+            Draft202012Validator(_schema(RECORD)).validate(rec)
+        self.assertEqual(log.observed["G03"]["flash_glitches"], 898)
+        g04 = rec["l0"]["checks"][4]
+        self.assertEqual(g04["action"], "whole_fail")
+        self.assertEqual(g04["error_codes"], ["E_FLASH_RISK"])
+        self.assertEqual(g04["observed"]["area_review"], "blocked")
+        self.assertEqual(len(log.events), 3)
+        risks = [e for e in log.events if e["code"] == "E_FLASH_RISK"]
+        self.assertEqual([e["unit"] for e in risks], ["general/s", "red/s"])
+        for event in risks:
+            self.assertEqual((event["start_ms"], event["end_ms"], event["value"]), (0, 29934, 15))
+        payload = json.dumps(rec, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+        self.assertLess(len(payload.encode()), 64 * 1024)
+
     def test_blueprint(self):
         rec = json.loads(EXAMPLE)
         self.assertEqual(validate_mv_eval_record(rec), rec)

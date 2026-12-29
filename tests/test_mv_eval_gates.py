@@ -94,6 +94,67 @@ class TestGates(unittest.TestCase):
         check_timing(log, b, [0, 1], [0, 1], [])
         self.assertEqual(log.finish()["action"], "hold")
 
+    def test_combined_cut_and_motion_targets(self):
+        b = cuts()
+        motion = dict(b["required_cuts"][0], id="m", beat_time="2/1")
+        b["required_motion"] = [motion]
+        b["rendered_events"].append({"id": "m", "frame": 2, "kind": "motion"})
+
+        def measure(peaks=(2,)):
+            log = ledger()
+            check_timing(log, b, [F(0), F(1), F(2)], [0, 1, 1], peaks)
+            return log
+
+        motion["design_offset_ms"] = 80
+        log = measure()
+        self.assertEqual(log.finish()["result"], "pass")
+        self.assertEqual(log.observed["G01"]["errors_ms"], {"a": "0", "m": "-80"})
+        motion["design_offset_ms"] = -80.1
+        log = measure()
+        self.assertEqual(log.finish()["action"], "rework")
+        self.assertEqual(errors(log), {"E_MOTION_80"})
+        self.assertEqual(log.events[0]["value"], 80.1)
+        self.assertEqual(
+            log.observed["G01"],
+            {
+                "required": 2,
+                "missing": 0,
+                "over_80": 1,
+                "max_abs_ms": 80.1,
+                "errors_ms": {"a": "0", "m": "801/10"},
+            },
+        )
+        self.assertEqual(measure([]).observed["G01"]["missing"], 1)
+        motion["design_offset_ms"] = 0
+        b["required_cuts"] = []
+        self.assertEqual(measure().finish()["result"], "pass")
+        b["rendered_events"][1]["kind"] = "cut"
+        self.assertEqual(errors(measure()), {"E_MOTION_80"})
+        b["rendered_events"] = None
+        self.assertEqual(measure().finish()["action"], "hold")
+
+    def test_combined_escalation_denominator(self):
+        b = cuts()
+        target = b["required_cuts"][0]
+        b["required_motion"] = [dict(target, id=f"m{i}") for i in range(12)]
+        b["rendered_events"] = [{"id": f"m{i}", "kind": "motion", "frame": 1} for i in range(1, 12)]
+        b["required_motion"][1]["design_offset_ms"] = 120
+        # One missing cut, one missing motion, one late target. Only 3/12 upgrades.
+        for total, expected in [(13, "rework"), (12, "whole_fail")]:
+            log = ledger()
+            check_timing(log, b, [F(0), F(1)], [0, 1], [1])
+            observed = log.observed["G01"]
+            self.assertEqual(
+                (observed["required"], observed["missing"], observed["over_80"]), (total, 2, 1)
+            )
+            self.assertEqual(observed["max_abs_ms"], 120)
+            self.assertEqual(log.finish()["action"], expected)
+            self.assertEqual("E_CUT_SYSTEM" in errors(log), total == 12)
+            self.assertEqual(
+                [e["code"] for e in log.events[:3]], ["E_CUT_MISS", "E_MOTION_80", "E_MOTION_80"]
+            )
+            b["required_motion"].pop()
+
     def test_sync_independent_of_perfect_cut(self):
         for residuals, expected in [
             ([45] * 3, "E_AV_OFFSET"),
@@ -229,10 +290,55 @@ class TestSignals(unittest.TestCase):
             self.assertEqual(log.events[0]["code"], "E_BLACK")
             self.assertEqual(log.events[0]["disposition"], "waived" if approved else "open")
             self.assertEqual(log.finish()["result"], "pass" if approved else "fail")
+            self.assertEqual(log.observed["G03"]["unapproved_black_frames"], 0 if approved else 5)
         log = ledger()
         glitches(log, [F(i, 30) for i in range(61)], [False] * 61, [0] * 61, [])
         self.assertEqual(errors(log), {"E_FREEZE"})
         self.assertEqual(log.finish()["action"], "whole_fail")
+
+    def test_glitch_counts_after_partial_waivers(self):
+        pts = [F(i, 30) for i in range(90)]
+        black = [3 <= i < 9 or i == 40 for i in range(90)]
+        mad = [0 if 1 <= i < 24 or 31 <= i < 54 else 0.5 for i in range(90)]
+        outer = [(3, 4), (5, 7), (42, 43)]
+
+        def measure(exceptions):
+            log = ledger(3000, exceptions)
+            glitches(log, pts, black, mad, outer)
+            obs = log.observed["G03"]
+            self.assertEqual(obs["black_frames"], 7)
+            return (obs["unapproved_black_frames"], obs["freeze_ms"], obs["flash_glitches"])
+
+        self.assertEqual(measure([]), (7, 1600, 3))
+        self.assertEqual(
+            measure([waiver(k) for k in ("black", "freeze", "flash_glitch")]), (0, 0, 0)
+        )
+        self.assertEqual(
+            measure(
+                [
+                    dict(waiver("black"), limit_ms=200),
+                    dict(waiver("black"), id="inside", start_ms=210, end_ms=220),
+                    dict(waiver("freeze"), start_ms=100, limit_ms=300),
+                    dict(waiver("flash_glitch"), limit_ms=150),
+                    dict(waiver("flash_glitch"), id="partial", start_ms=180, end_ms=195),
+                ]
+            ),
+            (4, 1300, 2),
+        )
+
+    def test_freeze_30fps_exact_frame_span(self):
+        pts = [F(i, 30) for i in range(30)]
+        for frames in (23, 24, 25):
+            for first in (0, 30 - frames):
+                log = ledger(1000)
+                mad = [0.002 if first < i < first + frames else 0.5 for i in range(30)]
+                glitches(log, pts, [False] * 30, mad, [])
+                self.assertEqual("E_FREEZE" in errors(log), frames >= 24)
+                expected = frames * 1000 / 30 if frames >= 24 else 0
+                self.assertEqual(log.observed["G03"]["freeze_ms"], expected)
+                if frames == 24:
+                    self.assertEqual(log.events[0]["start_ms"], first * 1000 // 30)
+                    self.assertEqual(log.events[0]["end_ms"], first * 1000 // 30 + 800)
 
     def test_full_raster_flash_and_red(self):
         for label, a, b in [("general", [65] * 3, [200] * 3), ("red", [255, 0, 0], [0, 140, 0])]:
@@ -244,12 +350,73 @@ class TestSignals(unittest.TestCase):
                 scan.frame(F(i, 10), image)
             scan.finish(log)
             self.assertEqual(log.observed["G04"][f"max_{label}_per_s"], 4)
+            self.assertEqual(log.observed["G04"][f"max_{label}_area_per_s"], 0)
+            self.assertEqual(log.observed["G04"]["area_review"], "blocked")
             self.assertIn("E_FLASH_RISK", errors(log))
             self.assertEqual(log.finish()["action"], "whole_fail")
         scan = Flash()
         for i in range(9):
             scan.brightness(F(i, 4), np.array([float(i % 2)]))
         self.assertLessEqual(scan.general.maximum, 3)
+
+    def test_area_review_pending_and_failure_priority(self):
+        scan = Flash()
+        log = ledger()
+        scan.frame(F(0), np.zeros((2, 2, 3), "u1"))
+        scan.frame(F(1, 30), np.full((2, 2, 3), [255, 0, 0], "u1"))
+        scan.finish(log)
+        self.assertEqual(log.observed["G04"]["area_review"], "pending")
+        self.assertEqual(log.finish()["action"], "hold")
+        for blocked in (False, True):
+            log = ledger()
+            log.pending("G04", "untrusted SDR conversion")
+            scan = Flash()
+            for i in range(9 if blocked else 7):
+                scan.frame(F(i, 30), np.full((2, 2, 3), 200 if i % 2 else 65, "u1"))
+            scan.finish(log)
+            self.assertEqual(
+                log.observed["G04"]["area_review"], "blocked" if blocked else "pending"
+            )
+            self.assertEqual(log.finish()["action"], "whole_fail" if blocked else "hold")
+
+    def test_moving_flashes_require_area_review(self):
+        for label, a, b in [("general", [65] * 3, [200] * 3), ("red", [255, 0, 0], [0, 140, 0])]:
+            # Four disjoint stripes. No individual pixel completes more than one pair.
+            for rate, expected in [(10, "blocked"), (6, "clear")]:
+                scan = Flash()
+                log = ledger()
+                for i in range(9):
+                    image = np.full((8, 8, 3), a, "u1")
+                    if i % 2:
+                        image[:, i - 1 : i + 1] = b
+                    scan.frame(F(i, rate), image)
+                scan.finish(log)
+                obs = log.observed["G04"]
+                self.assertEqual(getattr(scan, label).maximum, 1)
+                self.assertEqual(obs[f"max_{label}_area_per_s"], 4 if rate == 10 else 3)
+                self.assertEqual(obs["area_review"], expected)
+                if rate == 10:
+                    self.assertEqual(log.finish()["action"], "whole_fail")
+                    self.assertEqual(errors(log), {"E_FLASH_RISK"})
+                    self.assertEqual(log.events[0]["asset_id"], "full-raster")
+                else:
+                    self.assertEqual(log.finish()["result"], "pass")
+
+    def test_opposing_regions_and_separate_bursts(self):
+        log = ledger()
+        scan = Flash()
+        for start in (0, 3):
+            for i in range(9):
+                # Equal areas brighten and darken. The global mean is constant.
+                frame = np.full((8, 8, 3), 65, "u1")
+                frame[:, i % 4 * 2 : i % 4 * 2 + 2] = 200
+                scan.frame(start + F(i, 10), frame)
+        scan.finish(log)
+        self.assertLess(scan.general.maximum, 4)
+        self.assertEqual(
+            [(e["start_ms"], e["end_ms"]) for e in log.events], [(0, 801), (2801, 3801)]
+        )
+        self.assertEqual(log.observed["G04"]["max_general_per_s"], 4)
 
     def test_audio_defects(self):
         ref = np.full((48000, 2), 0.1)

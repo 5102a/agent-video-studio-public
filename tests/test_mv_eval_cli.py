@@ -336,6 +336,11 @@ class TestCLI(unittest.TestCase):
                 root = Path(folder)
                 b = fixture(root, fps)
                 freeze(root, b)
+                if fps == 30:
+                    # Reserialize integral numbers after freezing the integer manifest.
+                    b["required_cuts"][0]["design_offset_ms"] = 0.0
+                    b["style_boards"][0]["histogram"][21] = 1.0
+                    (root / "bundle.json").write_text(json.dumps(b), encoding="utf-8")
                 dual(b)
 
                 def run(code, name, video="video.mp4", root=root):
@@ -353,6 +358,11 @@ class TestCLI(unittest.TestCase):
                     return r
 
                 receipt = run(0, "pass.json")
+                gates = {x["id"]: x["observed"] for x in receipt["l0"]["checks"]}
+                self.assertTrue(gates["G00"]["hash_ok"])
+                for name in ("unapproved_black_frames", "freeze_ms", "flash_glitches"):
+                    self.assertEqual(gates["G03"][name], 0)
+                self.assertEqual(gates["G04"]["area_review"], "clear")
                 self.assertEqual(receipt["l1"]["status"], "complete")
                 self.assertEqual(receipt["l0"]["checks"][-1]["observed"]["frames"], 6 * fps)
                 self.assertEqual(receipt["artifact"]["video"]["fps"], f"{fps}/1")
@@ -408,6 +418,7 @@ class TestCLI(unittest.TestCase):
                     self.assertEqual(failure["l0"]["events"][0]["value"], 80.1)
                     held = run(3, "pending.json", "absent.mp4")
                     self.assertEqual(held["l0"]["status"], "pending")
+                    self.assertEqual(held["l0"]["checks"][4]["observed"]["area_review"], "pending")
                     self.assertEqual(held["l0"]["events"][0]["code"], "E_EVIDENCE")
                     b["exceptions"] = [
                         {
