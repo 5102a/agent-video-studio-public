@@ -147,6 +147,8 @@ _COMMAND_POSITIONALS = {
     "chapters": ("manifest", "output"),
     "gallery": ("output",),
     "editorial": ("brief", "catalog", "output"),
+    "music-analyze": (),
+    "hybrid-render": (),
 }
 _COMMAND_PATH_OPTIONS = {
     "--preview": "preview",
@@ -595,6 +597,18 @@ def main(argv=None):
     editorial.add_argument("--loop", action="store_true")
     editorial.add_argument("--lufs", type=float)
     editorial.add_argument("--receipt-file", type=Path)
+    music_analyze_p = commands.add_parser("music-analyze")
+    music_analyze_p.add_argument("--workspace", type=Path, required=True)
+    music_analyze_p.add_argument("--audio", required=True)
+    music_analyze_p.add_argument("--lyrics")
+    music_analyze_p.add_argument("--fps", type=int, default=24)
+    music_analyze_p.add_argument("--bpm-hint", type=float)
+    music_analyze_p.add_argument("--normalized-out")
+    music_analyze_p.add_argument("--out", required=True)
+    hybrid_render_p = commands.add_parser("hybrid-render")
+    hybrid_render_p.add_argument("--workspace", type=Path, required=True)
+    hybrid_render_p.add_argument("--job", required=True)
+    hybrid_render_p.add_argument("--receipt", required=True)
     option_metadata = _option_metadata(commands.choices)
     raw_receipt = _extract_receipt_path(argv, option_metadata)
 
@@ -744,6 +758,25 @@ def main(argv=None):
                                    decisions=args.decisions, critique=args.critique,
                                    jobs=args.jobs, repairs=args.repairs,
                                    loop=args.loop, lufs=args.lufs)
+        elif args.command == "music-analyze":
+            from .music_analyze import analyze_music
+            result = analyze_music(
+                args.workspace,
+                args.audio,
+                args.out,
+                lyrics_relpath=args.lyrics,
+                normalized_relpath=args.normalized_out,
+                fps=args.fps,
+                bpm_hint=args.bpm_hint,
+            )
+        elif args.command == "hybrid-render":
+            from .hybrid_render import hybrid_render
+            result = hybrid_render(args.workspace, args.job, args.receipt)
+            print(json.dumps(result, ensure_ascii=False))
+            code = int(result["exit_code"])
+            if code:
+                parser.exit(code)
+            return
         else:
             action = {"render": render, "verify": verify, "review": review}[args.command]
             result = action(args.project, args.output)

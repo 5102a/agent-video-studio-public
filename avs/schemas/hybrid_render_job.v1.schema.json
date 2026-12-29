@@ -1,0 +1,567 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-video-studio.local/schemas/hybrid_render_job.v1.schema.json",
+  "title": "AVS Hybrid Render Job Contract (v1)",
+  "description": "Frozen ACP-to-AVS declarative render job contract. Enforces a hard sandbox boundary: zero executable code, zero shell commands, zero URLs, zero out-of-workspace paths, integer millisecond/frame/Hz timing, and Phase 1 paid=false enforcement.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "job_id",
+    "project_id",
+    "idempotency_key",
+    "render_mode",
+    "paid",
+    "inputs",
+    "output_spec",
+    "assets",
+    "shots",
+    "lyrics_overlay",
+    "qa_policy"
+  ],
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "safe_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "shot_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "hex_color": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "plain_text_short": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^<>{}\\\\\\x00-\\x1f]+$",
+      "description": "Single-line plain display text; disallows markup/template braces, backslashes, and control characters."
+    },
+    "safe_relpath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 260,
+      "pattern": "^(?!/)(?!.*://)(?!.*\\\\)(?!.*:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*(?:^|/)\\.(?:/|$))(?!.*//)[A-Za-z0-9._/-]*[A-Za-z0-9_-]$"
+    },
+    "safe_mp4_relpath": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 260,
+      "pattern": "^(?!/)(?!.*://)(?!.*\\\\)(?!.*:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*(?:^|/)\\.(?:/|$))(?!.*//)[A-Za-z0-9._/-]+\\.[mM][pP]4$"
+    },
+    "safe_json_relpath": {
+      "type": "string",
+      "minLength": 6,
+      "maxLength": 260,
+      "pattern": "^(?!/)(?!.*://)(?!.*\\\\)(?!.*:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*(?:^|/)\\.(?:/|$))(?!.*//)[A-Za-z0-9._/-]+\\.[jJ][sS][oO][nN]$"
+    },
+    "safe_audio_relpath": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 260,
+      "pattern": "^(?!/)(?!.*://)(?!.*\\\\)(?!.*:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*(?:^|/)\\.(?:/|$))(?!.*//)[A-Za-z0-9._/-]+\\.(?:[wW][aA][vV]|[fF][lL][aA][cC]|[mM][pP]3)$"
+    },
+    "safe_image_relpath": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 260,
+      "pattern": "^(?!/)(?!.*://)(?!.*\\\\)(?!.*:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*(?:^|/)\\.(?:/|$))(?!.*//)[A-Za-z0-9._/-]+\\.(?:[pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][bB][pP])$"
+    },
+    "safe_font_relpath": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 260,
+      "pattern": "^(?!/)(?!.*://)(?!.*\\\\)(?!.*:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*(?:^|/)\\.(?:/|$))(?!.*//)[A-Za-z0-9._/-]+\\.(?:[tT][tT][fF]|[oO][tT][fF]|[tT][tT][cC])$"
+    },
+    "template_id": {
+      "type": "string",
+      "enum": [
+        "atmos.starfield_drift",
+        "atmos.horizon_mist",
+        "atmos.ink_wash_flow",
+        "atmos.rain_glass_bokeh",
+        "atmos.soft_organic_gradient",
+        "rhythm.spectrum_bars",
+        "rhythm.pulse_rings",
+        "rhythm.particle_burst",
+        "rhythm.geometric_tunnel",
+        "rhythm.synthwave_grid",
+        "rhythm.glitch_beat",
+        "typo.kinetic_title",
+        "typo.lyric_focus",
+        "plate.ken_burns_image"
+      ],
+      "description": "Strict allowlist of 14 deterministic, offline, parameterized AVS visual templates."
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "shot_timing": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "start_frame", "end_frame"],
+          "properties": {
+            "mode": { "const": "frames" },
+            "start_frame": { "type": "integer", "minimum": 0, "maximum": 431999 },
+            "end_frame": { "type": "integer", "minimum": 1, "maximum": 432000 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "start_beat", "end_beat"],
+          "properties": {
+            "mode": { "const": "beat_range" },
+            "start_beat": { "type": "integer", "minimum": 0, "maximum": 19999 },
+            "end_beat": { "type": "integer", "minimum": 1, "maximum": 20000 },
+            "beat_offset_frames": { "type": "integer", "minimum": -12, "maximum": 12 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "section_id"],
+          "properties": {
+            "mode": { "const": "section_ref" },
+            "section_id": { "$ref": "#/$defs/safe_id" },
+            "sub_index": { "type": "integer", "minimum": 0, "maximum": 63 },
+            "sub_count": { "type": "integer", "minimum": 1, "maximum": 64 }
+          }
+        }
+      ]
+    },
+    "transition_in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "frames"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["cut", "dissolve", "fade_black", "ink", "mist"] },
+        "frames": { "type": "integer", "minimum": 0, "maximum": 120 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "cut" } } },
+          "then": { "properties": { "frames": { "const": 0 } } },
+          "else": { "properties": { "frames": { "minimum": 2 } } }
+        }
+      ]
+    },
+    "audio_reactive_params": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "source": { "type": "string", "enum": ["rms", "onset", "beat_pulse", "low", "mid", "high"] },
+        "gain": { "type": "number", "minimum": 0.0, "maximum": 3.0 },
+        "smoothing": { "type": "number", "minimum": 0.0, "maximum": 0.99 }
+      }
+    },
+    "camera_params": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["motion", "amount"],
+      "properties": {
+        "motion": {
+          "type": "string",
+          "enum": ["static", "push_in", "pull_out", "pan_left", "pan_right", "drift"]
+        },
+        "amount": { "type": "number", "minimum": 0.0, "maximum": 0.5 }
+      }
+    },
+    "template_params": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["palette", "seed"],
+      "properties": {
+        "palette": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": { "$ref": "#/$defs/hex_color" }
+        },
+        "seed": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+        "motion_intensity": { "type": "number", "minimum": 0.0, "maximum": 2.0 },
+        "density": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "speed": { "type": "number", "minimum": 0.0, "maximum": 4.0 },
+        "grain": { "type": "number", "minimum": 0.0, "maximum": 1.0, "default": 0.0 },
+        "vignette": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "audio_reactive": { "$ref": "#/$defs/audio_reactive_params" },
+        "camera": { "$ref": "#/$defs/camera_params" },
+        "plate_asset_id": {
+          "oneOf": [
+            { "$ref": "#/$defs/safe_id" },
+            { "type": "null" }
+          ]
+        },
+        "title_text": {
+          "oneOf": [
+            { "$ref": "#/$defs/plain_text_short" },
+            { "type": "null" }
+          ]
+        },
+        "subtitle_text": {
+          "oneOf": [
+            { "$ref": "#/$defs/plain_text_short" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "template_shot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shot_id",
+        "kind",
+        "timing",
+        "template_id",
+        "template_version",
+        "params"
+      ],
+      "properties": {
+        "shot_id": { "$ref": "#/$defs/shot_id" },
+        "kind": { "const": "template" },
+        "timing": { "$ref": "#/$defs/shot_timing" },
+        "template_id": { "$ref": "#/$defs/template_id" },
+        "template_version": { "$ref": "#/$defs/semver" },
+        "params": { "$ref": "#/$defs/template_params" },
+        "transition_in": { "$ref": "#/$defs/transition_in" },
+        "overlay_asset_ids": {
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/safe_id" }
+        },
+        "intent": { "$ref": "#/$defs/plain_text_short" }
+      }
+    },
+    "prerendered_clip_shot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shot_id",
+        "kind",
+        "timing",
+        "asset_id",
+        "fit",
+        "in_frame",
+        "speed",
+        "loop_policy"
+      ],
+      "properties": {
+        "shot_id": { "$ref": "#/$defs/shot_id" },
+        "kind": { "const": "prerendered_clip" },
+        "timing": { "$ref": "#/$defs/shot_timing" },
+        "asset_id": { "$ref": "#/$defs/safe_id" },
+        "fit": { "type": "string", "enum": ["cover", "contain"] },
+        "in_frame": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+        "out_frame": { "type": ["integer", "null"], "minimum": 1, "maximum": 2147483647 },
+        "speed": { "type": "number", "minimum": 0.25, "maximum": 4.0 },
+        "loop_policy": { "type": "string", "enum": ["once", "loop", "ping_pong", "hold_last"] },
+        "mute_source_audio": { "type": "boolean", "default": true },
+        "color_grade": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "exposure_ev": { "type": "number", "minimum": -2.0, "maximum": 2.0 },
+            "saturation": { "type": "number", "minimum": 0.0, "maximum": 2.0 },
+            "contrast": { "type": "number", "minimum": 0.5, "maximum": 2.0 },
+            "tint_hex": { "oneOf": [{ "$ref": "#/$defs/hex_color" }, { "type": "null" }] }
+          }
+        },
+        "transition_in": { "$ref": "#/$defs/transition_in" },
+        "overlay_asset_ids": {
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/safe_id" }
+        },
+        "intent": { "$ref": "#/$defs/plain_text_short" }
+      }
+    },
+    "asset_entry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["asset_id", "kind", "relpath", "sha256"],
+          "properties": {
+            "asset_id": { "$ref": "#/$defs/safe_id" },
+            "kind": { "type": "string", "enum": ["image", "overlay_image"] },
+            "relpath": { "$ref": "#/$defs/safe_image_relpath" },
+            "sha256": { "$ref": "#/$defs/sha256" },
+            "license": { "type": "string", "minLength": 1, "maxLength": 128 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["asset_id", "kind", "relpath", "sha256"],
+          "properties": {
+            "asset_id": { "$ref": "#/$defs/safe_id" },
+            "kind": { "const": "font" },
+            "relpath": { "$ref": "#/$defs/safe_font_relpath" },
+            "sha256": { "$ref": "#/$defs/sha256" },
+            "license": { "type": "string", "minLength": 1, "maxLength": 128 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["asset_id", "kind", "relpath", "sha256"],
+          "properties": {
+            "asset_id": { "$ref": "#/$defs/safe_id" },
+            "kind": { "const": "video" },
+            "relpath": { "$ref": "#/$defs/safe_mp4_relpath" },
+            "sha256": { "$ref": "#/$defs/sha256" },
+            "source_tag": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "license": { "type": "string", "minLength": 1, "maxLength": 128 }
+          }
+        }
+      ]
+    }
+  },
+  "properties": {
+    "schema_version": { "const": "hybrid_render_job.v1" },
+    "job_id": { "$ref": "#/$defs/safe_id" },
+    "project_id": { "$ref": "#/$defs/safe_id" },
+    "idempotency_key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$"
+    },
+    "render_mode": {
+      "type": "string",
+      "enum": ["code_motion", "ai_video", "hybrid_composite"]
+    },
+    "paid": {
+      "type": "boolean",
+      "default": false
+    },
+    "created_at": { "type": "string", "format": "date-time" },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["audio", "music_timeline"],
+      "properties": {
+        "audio": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["relpath", "sha256"],
+          "properties": {
+            "relpath": { "$ref": "#/$defs/safe_audio_relpath" },
+            "sha256": { "$ref": "#/$defs/sha256" }
+          }
+        },
+        "music_timeline": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["relpath", "sha256"],
+          "properties": {
+            "relpath": { "$ref": "#/$defs/safe_json_relpath" },
+            "sha256": { "$ref": "#/$defs/sha256" }
+          }
+        }
+      }
+    },
+    "output_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "aspect_preset",
+        "width",
+        "height",
+        "fps",
+        "color_space",
+        "pixel_format",
+        "video_codec",
+        "audio_codec",
+        "audio_sample_rate_hz",
+        "output_relpath"
+      ],
+      "properties": {
+        "aspect_preset": { "type": "string", "enum": ["16:9", "9:16"] },
+        "width": { "type": "integer", "enum": [1920, 1080] },
+        "height": { "type": "integer", "enum": [1080, 1920] },
+        "fps": { "type": "integer", "enum": [24, 30], "default": 24 },
+        "color_space": { "const": "bt709" },
+        "pixel_format": { "const": "yuv420p" },
+        "video_codec": { "const": "libx264" },
+        "crf": { "type": "integer", "minimum": 12, "maximum": 26, "default": 16 },
+        "audio_codec": { "const": "aac" },
+        "audio_sample_rate_hz": { "const": 48000 },
+        "audio_bitrate_kbps": { "type": "integer", "minimum": 128, "maximum": 320, "default": 192 },
+        "output_relpath": { "$ref": "#/$defs/safe_mp4_relpath" },
+        "clean_output_relpath": {
+          "oneOf": [
+            { "$ref": "#/$defs/safe_mp4_relpath" },
+            { "type": "null" }
+          ],
+          "default": null
+        },
+        "preview_thumbnail_relpath": {
+          "oneOf": [
+            { "$ref": "#/$defs/safe_image_relpath" },
+            { "type": "null" }
+          ]
+        },
+        "preview_sheet_relpath": {
+          "oneOf": [
+            { "$ref": "#/$defs/safe_image_relpath" },
+            { "type": "null" }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "aspect_preset": { "const": "16:9" } } },
+          "then": { "properties": { "width": { "const": 1920 }, "height": { "const": 1080 } } }
+        },
+        {
+          "if": { "properties": { "aspect_preset": { "const": "9:16" } } },
+          "then": { "properties": { "width": { "const": 1080 }, "height": { "const": 1920 } } }
+        }
+      ]
+    },
+    "assets": {
+      "type": "array",
+      "maxItems": 256,
+      "items": { "$ref": "#/$defs/asset_entry" }
+    },
+    "shots": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/template_shot" },
+          { "$ref": "#/$defs/prerendered_clip_shot" }
+        ]
+      }
+    },
+    "lyrics_overlay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["overlay_layer", "ass_burnin", "none"],
+          "default": "overlay_layer"
+        },
+        "font_family": {
+          "type": "string",
+          "enum": [
+            "PingFang SC",
+            "Hiragino Sans GB",
+            "STHeiti Medium",
+            "Songti SC",
+            "Noto Sans CJK SC",
+            "Noto Serif CJK SC",
+            "CustomAssetFont"
+          ]
+        },
+        "font_asset_id": {
+          "oneOf": [
+            { "$ref": "#/$defs/safe_id" },
+            { "type": "null" }
+          ]
+        },
+        "font_size_px": { "type": "integer", "minimum": 16, "maximum": 160 },
+        "safe_margin_ratio": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["horizontal", "vertical"],
+          "properties": {
+            "horizontal": { "type": "number", "minimum": 0.05, "maximum": 0.25 },
+            "vertical": { "type": "number", "minimum": 0.05, "maximum": 0.25 }
+          }
+        },
+        "position": {
+          "type": "string",
+          "enum": ["bottom_center", "middle_center", "top_center", "lower_third"]
+        },
+        "colors": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["primary_hex", "secondary_hex", "outline_hex", "outline_width_px"],
+          "properties": {
+            "primary_hex": { "$ref": "#/$defs/hex_color" },
+            "secondary_hex": { "$ref": "#/$defs/hex_color" },
+            "outline_hex": { "$ref": "#/$defs/hex_color" },
+            "outline_width_px": { "type": "number", "minimum": 0.0, "maximum": 12.0 },
+            "shadow_opacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+          }
+        },
+        "animation": {
+          "type": "string",
+          "enum": ["none", "fade", "slide_up", "karaoke_fill", "word_pop", "typewriter"]
+        },
+        "bilingual_layout": {
+          "type": "string",
+          "enum": ["none", "stacked_below", "stacked_above", "side_by_side"]
+        },
+        "translation_scale": { "type": "number", "minimum": 0.5, "maximum": 1.0 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "mode": { "not": { "const": "none" } } } },
+          "then": {
+            "required": [
+              "font_family",
+              "font_size_px",
+              "safe_margin_ratio",
+              "position",
+              "colors",
+              "animation",
+              "bilingual_layout"
+            ]
+          }
+        },
+        {
+          "if": { "properties": { "font_family": { "const": "CustomAssetFont" } } },
+          "then": {
+            "required": ["font_asset_id"],
+            "properties": { "font_asset_id": { "type": "string" } }
+          }
+        }
+      ]
+    },
+    "qa_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_cut_beat_offset_ms",
+        "black_frame_luma_max",
+        "max_consecutive_black_frames",
+        "freeze_frame_mad_max",
+        "max_freeze_ms",
+        "silence_db_threshold",
+        "max_silence_ms",
+        "disk_budget_mb"
+      ],
+      "properties": {
+        "max_cut_beat_offset_ms": { "type": "integer", "minimum": 1, "maximum": 500, "default": 80 },
+        "black_frame_luma_max": { "type": "number", "minimum": 0.0, "maximum": 32.0, "default": 16.0 },
+        "max_consecutive_black_frames": { "type": "integer", "minimum": 0, "maximum": 240, "default": 12 },
+        "freeze_frame_mad_max": { "type": "number", "minimum": 0.0, "maximum": 5.0, "default": 0.5 },
+        "max_freeze_ms": { "type": "integer", "minimum": 200, "maximum": 30000, "default": 2500 },
+        "silence_db_threshold": { "type": "number", "minimum": -90.0, "maximum": -20.0, "default": -60.0 },
+        "max_silence_ms": { "type": "integer", "minimum": 200, "maximum": 30000, "default": 3000 },
+        "flash_step_mad": { "type": "number", "minimum": 8.0, "maximum": 128.0, "default": 32.0 },
+        "require_lyric_safe_margin": { "type": "boolean", "default": true },
+        "disk_budget_mb": { "type": "integer", "minimum": 128, "maximum": 524288 },
+        "cleanup_temp_cache": { "type": "boolean", "default": true }
+      }
+    }
+  }
+}
