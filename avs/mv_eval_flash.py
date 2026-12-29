@@ -1,6 +1,7 @@
 """Full-raster SDR flash screening. Counts completion times, never reuses a leg."""
 
 from collections import deque
+from math import floor
 
 import numpy as np
 
@@ -39,13 +40,77 @@ class Counter:
         count = int(counts.max())
         self.maximum = max(self.maximum, count)
         if count > 3:
-            self.hits.append((t, count, int(counts.argmax())))
+            self.hits.append((t, count, f"pixel-{counts.argmax()}"))
+
+
+class AreaCounter:
+    """Pair simultaneous transitions across the raster, independent of location."""
+
+    def __init__(self):
+        self.pending = None
+        self.recent = deque()
+        self.maximum = 0
+        self.hits = []
+
+    def update(self, t, mask, positive, uv_delta=None):
+        # A quarter of a 3x3 screen cell, summed over the whole frame. This
+        # supplementary threshold never filters the independent pixel scan.
+        minimum = (mask.size + 35) // 36
+        if np.count_nonzero(mask) < minimum:
+            return
+        # Retain both directions: a translating pattern may have exactly as
+        # many rising as falling pixels. A signed frame mean would cancel out.
+        legs = []
+        for direction in (positive, ~positive):
+            region = mask & direction
+            size = np.count_nonzero(region)
+            vector = None
+            if size and uv_delta is not None:
+                vector = tuple(float(d.mean(where=region)) for d in uv_delta)
+            legs.append((size, vector))
+        paired = 0
+        if self.pending:
+            for (size, vec), (old_size, old_vec) in zip(legs, reversed(self.pending)):
+                if vec and old_vec and vec[0] * old_vec[0] + vec[1] * old_vec[1] >= 0:
+                    continue
+                paired += min(size, old_size)
+        if paired < minimum:
+            self.pending = legs
+            return
+        self.pending = None
+        while self.recent and t - self.recent[0] >= 1:
+            self.recent.popleft()
+        self.recent.append(t)
+        count = len(self.recent)
+        self.maximum = max(self.maximum, count)
+        if count > 3:
+            self.hits.append((t, count, "full-raster"))
+
+
+def _intervals(hits):
+    """Union touching one-second windows, keeping the strongest witness."""
+    start = end = peak = asset = None
+    for t, count, source in sorted(hits):
+        stop = floor(1000 * t) + 1
+        begin = max(0, stop - 1000)
+        if end is not None and begin > end:
+            yield start, end, peak, asset
+            start = None
+        if start is None:
+            start, peak, asset = begin, count, source
+        elif count > peak:
+            peak, asset = count, source
+        end = stop
+    if start is not None:
+        yield start, end, peak, asset
 
 
 class Flash:
     def __init__(self):
         self.general = Counter()
         self.red = Counter()
+        self.general_area = AreaCounter()
+        self.red_area = AreaCounter()
         self.level = None
         self.uv = None
         self.unknown = False
@@ -60,6 +125,8 @@ class Flash:
         # Start a new monotone leg at each extremum. A leg can qualify only once.
         rising = y > self.prev
         falling = y < self.prev
+        simultaneous = (np.abs(y - self.prev) >= 0.10) & (np.minimum(y, self.prev) < 0.8)
+        self.general_area.update(t, simultaneous, rising)
         turn = (rising & (self.direction < 0)) | (falling & (self.direction > 0))
         np.copyto(self.level, self.prev, where=turn)
         self.direction[rising] = 1
@@ -95,6 +162,8 @@ class Flash:
         self.unknown |= bool(((black & sat) | (dark & red)).any())
         ou, ov, os = self.origin
         du, dv = u - a, v - b
+        simultaneous = (sat | red) & ~(black | dark) & (du * du + dv * dv > 0.04)
+        self.red_area.update(t, simultaneous, red, (du, dv))
         turn = ((du * self.du + dv * self.dv) < 0) | dark
         for new, old in ((ou, a), (ov, b), (os, sat)):
             np.copyto(new, old, where=turn)
@@ -126,20 +195,31 @@ class Flash:
         self.color(t, r, g, b)
 
     def finish(self, log):
-        for label, counter in (("general", self.general), ("red", self.red)):
-            log.observed["G04"]["max_" + label + "_per_s"] = counter.maximum
-            for t, count, pixel in counter.hits:
+        observed = log.observed["G04"]
+        for label, counter, area in (
+            ("general", self.general, self.general_area),
+            ("red", self.red, self.red_area),
+        ):
+            observed[f"max_{label}_per_s"] = max(counter.maximum, area.maximum)
+            observed[f"max_{label}_area_per_s"] = area.maximum
+            for start, end, count, asset in _intervals(counter.hits + area.hits):
                 log.add(
                     "G04",
                     "E_FLASH_RISK",
                     count,
                     3,
                     label + "/s",
-                    max(0, t * 1000 - 999),
-                    t * 1000 + 1,
-                    asset=f"pixel-{pixel}",
+                    start,
+                    end,
+                    asset=asset,
                     whole=True,
                 )
+        if self.level is None:
+            log.pending("G04", "no frames to screen")
         if self.unknown:
             log.pending("G04", "undefined chromaticity next to saturated red")
-        log.observed["G04"]["area_review"] = "all pixels, no area exemption"
+        if "G04" in log.severe:
+            observed["area_review"] = "blocked"
+        else:
+            observed.setdefault("area_review", "clear")
+        observed["area_policy"] = "all pixels, no area exemption"

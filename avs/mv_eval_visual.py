@@ -121,26 +121,50 @@ def spatial(bundle, samples, evidence):
     ]
 
 
+def _open_frames(log, kind, spans, openings, ends):
+    # Coalesce adjacent candidates before splitting at waiver boundaries. Count a
+    # partially approved frame once, even if multiple open spans touch it.
+    merged = []
+    for a, b in sorted(spans):
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
+        else:
+            merged.append((a, b))
+    frames = set()
+    for a, b in merged:
+        unapproved = log.visual(kind, openings[a], ends[b - 1])
+        for i in range(a, b):
+            if any(start < ends[i] and end > openings[i] for start, end in unapproved):
+                frames.add(i)
+    return frames
+
+
 def glitches(log, pts, black, mad, outer):
     from .mv_eval_audio import runs
 
-    ends = list(pts[1:]) + [Fraction(log.duration, 1000)]
     openings = [1000 * t for t in pts]
-    for a, b in runs(black):
-        if b - a >= 2 or 0 < a and b < len(pts):
-            log.visual("black", openings[a], 1000 * ends[b - 1])
+    ends = openings[1:] + [log.duration]
+    black_runs = [(a, b) for a, b in runs(black) if b - a >= 2 or 0 < a and b < len(pts)]
+    open_black = _open_frames(log, "black", black_runs, openings, ends)
     moving = [
         any(x["dynamic"] and x["start_ms"] <= t < x["end_ms"] for x in log.shots) for t in openings
     ]
+    freeze_ms = 0
     for a, b in runs(
         [i > 0 and moving[i - 1] and moving[i] and v <= 0.002 for i, v in enumerate(mad)]
     ):
-        if openings[b - 1] - openings[a - 1] >= 800:
-            log.visual("freeze", openings[a - 1], openings[b - 1])
-    for a, b in outer:
-        log.visual("flash_glitch", openings[a], openings[b])
+        # Each MAD value describes a pair. Include both the first frame of
+        # the first pair and the entire last frame of the final pair.
+        start, end = openings[a - 1], ends[b - 1]
+        if end - start >= 800:
+            freeze_ms += sum(r - l for l, r in log.visual("freeze", start, end))
+    open_flashes = _open_frames(log, "flash_glitch", outer, openings, ends)
     log.observed["G03"].update(
-        black_frames=sum(map(int, black)), mad=mad, flash_glitches=len(outer)
+        black_frames=sum(map(int, black)),
+        mad=mad,
+        unapproved_black_frames=len(open_black),
+        freeze_ms=float(freeze_ms) if freeze_ms else 0,
+        flash_glitches=sum(any(i in open_flashes for i in range(a, b)) for a, b in outer),
     )
 
 

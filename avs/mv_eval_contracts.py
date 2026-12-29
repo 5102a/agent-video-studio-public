@@ -120,12 +120,27 @@ def _validate(doc, name):
     )
 
 
+def _normalize_numbers(value):
+    if isinstance(value, dict):
+        return {k: _normalize_numbers(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_normalize_numbers(v) for v in value]
+    if (
+        isinstance(value, float)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value.is_integer()
+    ):
+        return int(value)
+    return value
+
+
 def manifest_digest(bundle):
     """SHA-256 of sorted, compact UTF-8 JSON omitting the digest itself."""
     protocol = dict(bundle["protocol"])
     protocol.pop("manifest_sha256", None)
     data = json.dumps(
-        dict(bundle, protocol=protocol),
+        _normalize_numbers(dict(bundle, protocol=protocol)),
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),

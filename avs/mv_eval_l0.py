@@ -88,8 +88,11 @@ class Ledger:
 
     def pending(self, gate, why):
         self.add(gate, "E_EVIDENCE", why, "verified", "evidence")
+        if gate == "G04" and gate not in self.severe:
+            self.observed[gate]["area_review"] = "pending"
 
     def visual(self, kind, start, end):
+        """Log each disposition and return the open spans before rounding to ms."""
         # Split partial overlaps so an approval cannot mask an adjacent defect.
         points = {start, end}
         windows = []
@@ -101,8 +104,11 @@ class Ledger:
                     points.update((a, b))
                     windows.append((a, b, x["id"]))
         ordered = sorted(points)
+        unapproved = []
         for a, b in itertools.pairwise(ordered):
             waiver = next((key for l, r, key in windows if l <= a and b <= r), None)
+            if waiver is None:
+                unapproved.append((a, b))
             threshold = {"black": 1000, "freeze": 2000, "flash_glitch": float("inf")}[kind]
             self.add(
                 "G03",
@@ -115,6 +121,7 @@ class Ledger:
                 whole=b - a >= threshold,
                 waiver=waiver,
             )
+        return unapproved
 
     def finish(self):
         for (gate, code), ranges in self.intervals.items():
@@ -166,8 +173,8 @@ class Ledger:
 def check_timing(log, bundle, pts, changes, peaks):
     # pts in seconds, changes indexed by the incoming frame
     observed = log.observed["G01"]
-    targets = bundle["required_cuts"] or bundle["required_motion"]
-    motion = not bundle["required_cuts"]
+    targets = bundle["required_cuts"] + bundle["required_motion"]
+    motion_ids = {x["id"] for x in bundle["required_motion"]}
     if not targets or not bundle["beats"] or bundle["rendered_events"] is None:
         log.pending("G01", "need beat grid, target events and actual render log")
         observed["required"] = len(targets)
@@ -175,6 +182,9 @@ def check_timing(log, bundle, pts, changes, peaks):
     actual = {}
     unavailable = set()
     for event in bundle["rendered_events"] or []:
+        is_motion = event["kind"] == "motion"
+        if is_motion != (event["id"] in motion_ids):
+            continue
         i = event["frame"]
         if event["kind"] == "dissolve":
             weights = event.get("weights", [])
@@ -188,8 +198,7 @@ def check_timing(log, bundle, pts, changes, peaks):
             i += cross
         if not 0 < i < len(pts) or not changes[i]:
             continue
-        is_motion = event["kind"] == "motion"
-        if motion == is_motion and (not motion or i in peaks):
+        if not is_motion or i in peaks:
             actual[event["id"]] = pts[i]
     missing = over = 0
     errors = {}
@@ -197,6 +206,7 @@ def check_timing(log, bundle, pts, changes, peaks):
     for x in targets:
         if x["id"] in unavailable:
             continue
+        motion = x["id"] in motion_ids
         target = 1000 * Fraction(x["beat_time"]) + Fraction(str(x["design_offset_ms"]))
         t = actual.get(x["id"])
         err = 1000 * t - target if t is not None else None

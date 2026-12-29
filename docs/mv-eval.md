@@ -32,7 +32,7 @@ python -B -m unittest discover -s tests -p 'test_mv_eval_*.py' -v
 - 例外必须事前登记，带目的、批准人和时长上限。只对匹配时间内的同类故障应用。照明例外只影响 A03。解码、摘要和光敏风险不可豁免。出现 E_FLASH_RISK 时隔离作品，仅看静态证据和时间码。光敏项为保守筛查，不能据此宣称 WCAG 合规。
 - 尝试流水包含失败和返工。末次判决由本次检测填入。未知费用填 null，订阅边际支出确为零才填 0。关键路径只计互斥墙钟阶段。
 
-全部证据就绪后计算清单摘要。字段 `protocol.manifest_sha256` 排除自身，其余内容按 Python 的 `json.dumps` 参数 `ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False` 编码为 UTF-8 后计算 SHA-256。交换端应保留整数与浮点数的序列化差异。回执同时记录实际输入 JSON 文件的字节摘要。上游需独立保存首次登记的摘要和修订链，单独的自描述文件无法证明事前批准或制作者身份。
+全部证据就绪后计算清单摘要。排除 `protocol.manifest_sha256`，递归将对象和数组中的有限整值浮点数转为整数（如 `1.0` 转为 `1`，`-0.0` 转为 `0`），保留布尔值和非整值浮点数。再按 Python 的 `json.dumps` 参数 `ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False` 编码为 UTF-8 后计算 SHA-256。回执同时记录实际输入 JSON 文件的字节摘要。上游需独立保存首次登记的摘要和修订链，单独的自描述文件无法证明事前批准或制作者身份。
 
 ```python
 from avs.mv_eval_contracts import manifest_digest, validate_mv_eval_bundle
@@ -44,5 +44,9 @@ validate_mv_eval_bundle(bundle)
 ## 复查回执
 
 先读 `l0.checks` 和 `events`，按 `attribution` 的优先级定位到镜头或轨道。事件时间向外取整为毫秒，G01 的有理数偏差和 G08 的原始 PTS 保留在观测值中。查看 `l1.evidence` 中的运动、能量、残差、构图和歌词序列，结合各原子的有效与预定样本数判断覆盖。导出几何、标记和参考仍需抽检，程序不做 OCR、身份识别或语义评审。
+
+- G01 按 ID 和类型匹配全部必切点和必达动作，合并计算数量、偏差及升级比例。动作需要对应的检测峰。两类目标同时为空时挂起。
+- G03 的 `unapproved_black_frames`、`freeze_ms` 和 `flash_glitches` 只统计未豁免部分。黑帧或故障闪帧事件有任何部分未覆盖就计一次，冻结时长按精确区间累加。静止区间包含首尾两帧，在 30 fps 下连续 24 帧达到 800 ms。
+- G04 保留逐像素检测，另按相邻帧的亮度或饱和红变化方向统计同时变化的面积。移动闪烁复核采用全屏面积的 1/36 作为配对下限，按相反方向可配对的面积求和，允许位置变化。两路独立按完成时间滑动 1 秒，任一路同类超过 3 次就阻断。相邻或重叠的同类风险窗口合并，事件保留峰值及其来源。`area_review` 为 `clear`、`blocked` 或 `pending`。这项保守筛查可能误报高对比运动，不能替代专门的合规评估。
 
 A01–A11 和 U01–U03 决定先验分数。必需项缺测时 `offline_score` 为 null，不重新分配权重。E01–E05 独立展示。每次运行有新记录 ID 和时间戳，比较复算结果应使用清单与工具摘要、门禁观测和原子分。机器回执固定关闭 VLM，`l2` 与 `ranking` 为 null。本人封卷、榜单、最终批准和发布由外部流程独立管理。
