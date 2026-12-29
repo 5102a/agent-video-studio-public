@@ -706,6 +706,90 @@ class HybridRenderCliTests(unittest.TestCase):
                 proc = _run_avs(*argv)
                 self.assertEqual(proc.returncode, 1, f"Expected exit 1, got {proc.returncode}: {proc.stderr}")
 
+    def test_preview_thumbnail_and_contact_sheet_encode_true_format_by_extension(self) -> None:
+        import numpy as np
+        from avs.hybrid_render import _write_preview_images
+
+        sample_rgb = np.full((180, 320, 3), 96, dtype=np.uint8)
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            # Direct helper check across .png, .jpg, .jpeg, .webp
+            pairs = [
+                (d / "thumb.png", d / "sheet.png", b"\x89PNG\r\n\x1a\n", None),
+                (d / "thumb.jpg", d / "sheet.jpeg", b"\xff\xd8\xff", None),
+                (d / "thumb.webp", d / "sheet.webp", b"RIFF", b"WEBP"),
+            ]
+            for tp, sp, head, webp_tag in pairs:
+                _write_preview_images(
+                    thumb_frame=sample_rgb,
+                    sheet_samples=[("s1", sample_rgb)],
+                    thumb_path=tp,
+                    sheet_path=sp,
+                    width=320,
+                    height=180,
+                )
+                for fp in (tp, sp):
+                    raw = fp.read_bytes()
+                    self.assertTrue(raw.startswith(head), f"{fp.name} magic={raw[:12]!r}")
+                    if webp_tag is not None:
+                        self.assertEqual(raw[8:12], webp_tag, f"{fp.name} magic={raw[:12]!r}")
+
+        # End-to-end CLI render with explicit .png thumbnail and .webp contact sheet
+        total = self.timeline["timing"]["total_frames"]
+        (self.ws / "jobs").mkdir(exist_ok=True)
+        shot = [
+            {
+                "shot_id": "shot_fmt_chk",
+                "kind": "template",
+                "timing": {"mode": "frames", "start_frame": 0, "end_frame": total},
+                "template_id": "atmos.starfield_drift",
+                "template_version": "1.0.0",
+                "params": {"palette": ["#141E38", "#2B3A67", "#7BDFF2"], "seed": 23, "grain": 0.0},
+            }
+        ]
+        job = self._base_job(shots=shot, out_name="fmt_chk.mp4", clean_name=None)
+        job["render_mode"] = "code_motion"
+        job["output_spec"]["preview_thumbnail_relpath"] = "outputs/custom_thumb.png"
+        job["output_spec"]["preview_sheet_relpath"] = "outputs/custom_sheet.webp"
+        (self.ws / "jobs" / "fmt_chk.json").write_text(json.dumps(job), encoding="utf-8")
+
+        proc = _run_avs(
+            "hybrid-render",
+            "--workspace",
+            str(self.ws),
+            "--job",
+            "jobs/fmt_chk.json",
+            "--receipt",
+            "outputs/rec_fmt_chk.json",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        png_bytes = (self.ws / "outputs" / "custom_thumb.png").read_bytes()
+        webp_bytes = (self.ws / "outputs" / "custom_sheet.webp").read_bytes()
+        self.assertTrue(png_bytes.startswith(b"\x89PNG\r\n\x1a\n"), f"PNG magic={png_bytes[:8].hex()}")
+        self.assertEqual(webp_bytes[:4], b"RIFF")
+        self.assertEqual(webp_bytes[8:12], b"WEBP")
+
+        # Also test explicit .jpg thumbnail & .jpg sheet via CLI
+        job_jpg = self._base_job(shots=shot, out_name="fmt_jpg.mp4", clean_name=None)
+        job_jpg["render_mode"] = "code_motion"
+        job_jpg["output_spec"]["preview_thumbnail_relpath"] = "outputs/custom_thumb.jpg"
+        job_jpg["output_spec"]["preview_sheet_relpath"] = "outputs/custom_sheet.jpg"
+        (self.ws / "jobs" / "fmt_jpg.json").write_text(json.dumps(job_jpg), encoding="utf-8")
+        proc_j = _run_avs(
+            "hybrid-render",
+            "--workspace",
+            str(self.ws),
+            "--job",
+            "jobs/fmt_jpg.json",
+            "--receipt",
+            "outputs/rec_fmt_jpg.json",
+        )
+        self.assertEqual(proc_j.returncode, 0, proc_j.stderr)
+        jpg_thumb = (self.ws / "outputs" / "custom_thumb.jpg").read_bytes()
+        jpg_sheet = (self.ws / "outputs" / "custom_sheet.jpg").read_bytes()
+        self.assertTrue(jpg_thumb.startswith(b"\xff\xd8\xff"))
+        self.assertTrue(jpg_sheet.startswith(b"\xff\xd8\xff"))
+
 
 if __name__ == "__main__":
     unittest.main()

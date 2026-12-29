@@ -705,15 +705,22 @@ class ContractSecurityAndBoundaryTests(unittest.TestCase):
             schema = load_schema(HYBRID_RENDER_JOB_SCHEMA_VERSION)
             self.assertTrue(list(Draft202012Validator(schema).iter_errors(doc_clip)))
 
-        # P2-3: code_motion + paid: true rejected by schema even when runtime allow_paid=True
-        doc_paid = sample_hybrid_render_job()
-        doc_paid["render_mode"] = "code_motion"
-        doc_paid["shots"] = [doc_paid["shots"][0]]
-        doc_paid["paid"] = True
-        self.assertFalse(validate_hybrid_render_job(doc_paid, allow_paid=True)["ok"])
-        if Draft202012Validator is not None:
-            schema = load_schema(HYBRID_RENDER_JOB_SCHEMA_VERSION)
-            self.assertTrue(list(Draft202012Validator(schema).iter_errors(doc_paid)))
+        # P2-3: paid: true rejected directly by schema across ALL render modes
+        for mode in ("code_motion", "ai_video", "hybrid_composite"):
+            doc_paid = sample_hybrid_render_job()
+            doc_paid["render_mode"] = mode
+            if mode == "code_motion":
+                doc_paid["shots"] = [doc_paid["shots"][0]]
+            doc_paid["paid"] = True
+            self.assertFalse(validate_hybrid_render_job(doc_paid)["ok"])
+            if mode == "code_motion":
+                self.assertFalse(validate_hybrid_render_job(doc_paid, allow_paid=True)["ok"])
+            if Draft202012Validator is not None:
+                schema = load_schema(HYBRID_RENDER_JOB_SCHEMA_VERSION)
+                self.assertTrue(
+                    list(Draft202012Validator(schema).iter_errors(doc_paid)),
+                    f"Schema must reject paid=true for render_mode={mode}",
+                )
 
     def test_job_allows_lyrics_overlay_none_and_omitted_lyrics_overlay(self) -> None:
         # P2-2: {"mode": "none"} must NOT trigger CustomAssetFont font_asset_id requirement
@@ -761,6 +768,49 @@ class ContractSecurityAndBoundaryTests(unittest.TestCase):
         doc = sample_receipt()
         doc["qa"]["beat_cut_sync"]["pass"] = False
         self.assertFalse(validate_render_artifact_receipt(doc)["ok"])
+
+    def test_receipt_p2_3_code_motion_paid_true_and_ok_blocker_error_rejected(self) -> None:
+        schema = (
+            load_schema(RENDER_ARTIFACT_RECEIPT_SCHEMA_VERSION)
+            if Draft202012Validator is not None
+            else None
+        )
+
+        # (a) code_motion + paid=true rejected in both stdlib & Draft 2020-12
+        doc_paid = sample_receipt()
+        doc_paid["render_mode"] = "code_motion"
+        doc_paid["paid"] = True
+        self.assertFalse(validate_render_artifact_receipt(doc_paid)["ok"])
+        if Draft202012Validator is not None and schema is not None:
+            self.assertTrue(list(Draft202012Validator(schema).iter_errors(doc_paid)))
+
+        # (b) status="ok" + blocker error rejected in both stdlib & Draft 2020-12
+        doc_blocker = sample_receipt()
+        doc_blocker["errors"] = [
+            {
+                "code": "unexpected_blocker",
+                "severity": "blocker",
+                "message": "blocker must not appear in ok receipt",
+                "retryable": False,
+            }
+        ]
+        self.assertFalse(validate_render_artifact_receipt(doc_blocker)["ok"])
+        if Draft202012Validator is not None and schema is not None:
+            self.assertTrue(list(Draft202012Validator(schema).iter_errors(doc_blocker)))
+
+        # status="ok" + warning-only error remains valid
+        doc_warn = sample_receipt()
+        doc_warn["errors"] = [
+            {
+                "code": "advisory_notice",
+                "severity": "warning",
+                "message": "non-blocking advisory warning",
+                "retryable": False,
+            }
+        ]
+        self.assertTrue(validate_render_artifact_receipt(doc_warn)["ok"])
+        if Draft202012Validator is not None and schema is not None:
+            self.assertEqual(list(Draft202012Validator(schema).iter_errors(doc_warn)), [])
 
     def test_receipt_rejects_failed_without_errors_or_next_action(self) -> None:
         doc = copy.deepcopy(sample_receipt())
