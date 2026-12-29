@@ -19,6 +19,7 @@ from avs.contracts import (
     TEMPLATE_ALLOWLIST,
     ContractError,
     effective_lyrics_overlay,
+    hybrid_plan_stamp,
     is_contract_relpath,
     load_contract_json,
     load_schema,
@@ -318,14 +319,14 @@ def sample_receipt() -> dict:
                 "relpath": "outputs/final_16x9.mp4",
                 "size_bytes": 1024000,
                 "sha256": HASH_D,
-                "plan_stamp": f"avs-hybrid-v1:{HASH_A}",
+                "plan_stamp": hybrid_plan_stamp("final_mv", {"job": HASH_A, "music_timeline": HASH_C}),
             },
             {
                 "role": "clean_mv",
                 "relpath": "outputs/clean_16x9.mp4",
                 "size_bytes": 998000,
                 "sha256": HASH_E,
-                "plan_stamp": f"avs-hybrid-v1:{HASH_A}",
+                "plan_stamp": hybrid_plan_stamp("clean_mv", {"job": HASH_A, "music_timeline": HASH_C}),
             },
         ],
         "media_probe": {
@@ -751,6 +752,17 @@ class ContractSecurityAndBoundaryTests(unittest.TestCase):
         self.assertTrue(any("unsupported_template_version" in e for e in res["errors"]))
 
     # --- render_artifact_receipt.v1 negative cases ---
+    def test_receipt_binds_video_roles_and_all_asset_digests(self) -> None:
+        doc = sample_receipt()
+        final, clean = doc["artifacts"]
+        self.assertNotEqual(final["plan_stamp"], clean["plan_stamp"])
+        final["plan_stamp"], clean["plan_stamp"] = clean["plan_stamp"], final["plan_stamp"]
+        result = validate_render_artifact_receipt(doc)
+        self.assertEqual(sum("plan_stamp" in error for error in result["errors"]), 2)
+        doc = sample_receipt()
+        doc["reproducibility"]["input_digests"]["asset:clip"] = HASH_E
+        self.assertFalse(validate_render_artifact_receipt(doc)["ok"])
+
     def test_receipt_rejects_status_exit_code_mismatch(self) -> None:
         doc = sample_receipt()
         doc["exit_code"] = 2

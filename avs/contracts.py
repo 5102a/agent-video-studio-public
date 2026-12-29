@@ -206,6 +206,20 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def hybrid_plan_stamp(role: str, digests: dict[str, str]) -> str:
+    """Bind one MV artifact role to the raw job, timeline and verified inputs."""
+    if role not in ("final_mv", "clean_mv", "shot_clip"):
+        raise ValueError("Only video artifacts carry a hybrid plan stamp")
+    payload = {
+        "digests": digests,
+        "job": digests["job"],
+        "role": role,
+        "timeline": digests["music_timeline"],
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return "avs-hybrid-v1:" + sha256_bytes(canonical.encode("utf-8"))
+
+
 def _is_macos_system_alias(path: Path) -> bool:
     """Allow only immutable macOS root aliases (/tmp, /var, /etc -> private/*)."""
     if sys.platform != "darwin":
@@ -2149,6 +2163,19 @@ def validate_render_artifact_receipt(doc: Any) -> dict[str, Any]:
                 if type(k) is not str or not _DIGEST_KEY_RE.fullmatch(k):
                     errors.append(f"reproducibility.input_digests: invalid key {k!r}")
                 _check_sha256(v, f"reproducibility.input_digests[{k!r}]", errors)
+            if not errors and isinstance(artifacts, list):
+                for i, art in enumerate(artifacts):
+                    if art["role"] not in ("final_mv", "clean_mv", "shot_clip"):
+                        continue
+                    if not (art.get("plan_stamp") or "").startswith("avs-hybrid-v1:"):
+                        continue  # The frozen contract also accepts legacy avs-v1 stamps.
+                    if (
+                        "job" not in dig or dig["job"] != doc.get("input_job_sha256")
+                        or "music_timeline" not in dig
+                        or dig["music_timeline"] != doc.get("timeline_sha256")
+                        or art["plan_stamp"] != hybrid_plan_stamp(art["role"], dig)
+                    ):
+                        errors.append(f"artifacts[{i}].plan_stamp: role or input digest mismatch")
         _check_int_range(rep.get("render_elapsed_ms"), "reproducibility.render_elapsed_ms", 0, None, errors)
         _check_num_range(rep.get("peak_temp_disk_mb"), "reproducibility.peak_temp_disk_mb", 0.0, None, errors)
         if type(rep.get("temp_cache_cleaned")) is not bool:

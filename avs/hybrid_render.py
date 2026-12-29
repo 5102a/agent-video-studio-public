@@ -1,14 +1,11 @@
-"""Offline hybrid MV render & assembly pipeline (M5).
+"""Offline MV assembly for local clips, deterministic templates and mixed shots.
 
-Drives Mode B 14 allowlisted deterministic templates + Phase 2/3
-``prerendered_clip`` local MP4 normalization + transitions + static RGBA asset
-overlays + Pillow RGBA bilingual lyrics overlay + dual-stream single-pass
-``clean_output_relpath`` encoding + 80ms QA hard-gate receipt emission.
+Both output roles share the same transitions and static overlays. The final
+role also receives the dynamic lyrics layer before encoding and QA.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import os
@@ -19,20 +16,23 @@ import tempfile
 import time
 import wave
 from collections import Counter
+from contextlib import closing, nullcontext
 from fractions import Fraction
+from itertools import repeat
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from PIL import Image, ImageDraw
 
-from . import budget, media
+from . import budget, ingest_normalizer, media
 from .contracts import (
     MAX_TIMELINE_BYTES,
     TEMPLATE_VERSIONS,
     ContractError,
     atomic_write_json,
     effective_lyrics_overlay,
+    hybrid_plan_stamp,
     load_contract_json,
     resolve_workspace_relpath,
     sha256_file,
@@ -42,7 +42,7 @@ from .contracts import (
 )
 from .lyrics_overlay import LyricOverlayEngine, require_lyrics_backend, resolve_font_spec
 from .mv_qa import build_render_receipt, empty_qa_block, run_mv_qa
-from .mv_templates import TEMPLATE_VERSION, render_template_frame
+from .mv_templates import render_template_frame
 from .mv_templates._base import smoothstep
 from .receipt import utc_now_iso
 
@@ -196,113 +196,6 @@ def _build_audio_states(timeline: dict[str, Any]) -> list[dict[str, float]]:
     return states
 
 
-def _decode_prerendered_clip_frames(
-    clip_path: Path,
-    shot: dict[str, Any],
-    *,
-    width: int,
-    height: int,
-    fps: int,
-    target_len: int,
-) -> list[np.ndarray]:
-    """Decode and normalize a workspace-verified local MP4 clip into exact RGB24 shot frames."""
-    fit = str(shot["fit"])
-    in_frame = int(shot["in_frame"])
-    out_frame = shot.get("out_frame")
-    speed = float(shot.get("speed", 1.0))
-    loop_policy = str(shot.get("loop_policy", "loop"))
-    cg = shot.get("color_grade") if isinstance(shot.get("color_grade"), dict) else {}
-
-    filters: list[str] = []
-    if fit == "cover":
-        filters.append(
-            f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-            f"crop={width}:{height},setsar=1"
-        )
-    else:
-        filters.append(
-            f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
-        )
-
-    if cg:
-        eq_parts: list[str] = []
-        if "exposure_ev" in cg and abs(float(cg["exposure_ev"])) > 1e-4:
-            br = max(-0.8, min(0.8, float(cg["exposure_ev"]) * 0.25))
-            eq_parts.append(f"brightness={br:.4f}")
-        if "contrast" in cg and abs(float(cg["contrast"]) - 1.0) > 1e-4:
-            eq_parts.append(f"contrast={float(cg['contrast']):.4f}")
-        if "saturation" in cg and abs(float(cg["saturation"]) - 1.0) > 1e-4:
-            eq_parts.append(f"saturation={float(cg['saturation']):.4f}")
-        if eq_parts:
-            filters.append("eq=" + ":".join(eq_parts))
-
-    filters.append(f"fps={fps}")
-    filters.append("format=rgb24")
-
-    raw = media._run(
-        "ffmpeg",
-        "-nostdin",
-        "-xerror",
-        "-protocol_whitelist",
-        "file",
-        "-f",
-        "mov",
-        "-i",
-        str(clip_path),
-        "-map",
-        "0:v:0",
-        "-an",
-        "-vf",
-        ",".join(filters),
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgb24",
-        "-",
-    )
-    frame_bytes = width * height * 3
-    total_src = len(raw) // frame_bytes
-    if total_src < 1:
-        raise ContractError(
-            f"shot {shot['shot_id']}: prerendered clip decoded 0 frames",
-            code="clip_decode_empty",
-        )
-
-    src_arr = np.frombuffer(raw[: total_src * frame_bytes], dtype=np.uint8).reshape(
-        (total_src, height, width, 3)
-    )
-    end_idx = total_src if out_frame is None else min(total_src, int(out_frame))
-    start_idx = min(max(0, in_frame), max(0, end_idx - 1))
-    trimmed = src_arr[start_idx:end_idx]
-    n_avail = len(trimmed)
-    if n_avail < 1:
-        raise ContractError(
-            f"shot {shot['shot_id']}: in_frame/out_frame yielded 0 frames",
-            code="clip_trim_empty",
-        )
-
-    # Apply speed & loop_policy deterministically to produce target_len frames
-    frames: list[np.ndarray] = []
-    for k in range(target_len):
-        src_pos = int(round(k * speed))
-        if loop_policy == "loop":
-            idx = src_pos % n_avail
-        elif loop_policy == "ping_pong":
-            if n_avail == 1:
-                idx = 0
-            else:
-                cycle = 2 * (n_avail - 1)
-                m = src_pos % cycle
-                idx = m if m < n_avail else cycle - m
-        elif loop_policy in ("hold_last", "once"):
-            idx = min(src_pos, n_avail - 1)
-        else:
-            idx = min(src_pos, n_avail - 1)
-        frames.append(trimmed[idx].copy())
-    return frames
-
-
 def _blend_transition(
     prev_rgb: np.ndarray,
     cur_rgb: np.ndarray,
@@ -388,12 +281,16 @@ def _start_mp4_encoder(
         "pipe:0",
         "-protocol_whitelist",
         "file",
+        "-format_whitelist",
+        "wav,flac,mp3",
         "-i",
         str(audio_path),
         "-map",
         "0:v:0",
         "-map",
         "1:a:0",
+        "-vf",
+        "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1",
         "-c:v",
         "libx264",
         "-preset",
@@ -408,6 +305,8 @@ def _start_mp4_encoder(
         "bt709",
         "-color_trc",
         "bt709",
+        "-x264-params",
+        "colormatrix=bt709:colorprim=bt709:transfer=bt709",
         "-r",
         str(fps),
         "-fps_mode",
@@ -462,6 +361,32 @@ def _finish_encoder(proc: subprocess.Popen[bytes], stderr_file: Any, label: str)
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+
+def _verify_encoded_video(path: Path, expected_stamp: str, *, fps: int, frames: int) -> None:
+    """Reject swapped outputs or missing BT.709 metadata before publication."""
+    info = json.loads(media._run(
+        "ffprobe", "-protocol_whitelist", "file", "-f", "mov", "-select_streams", "v:0",
+        "-show_entries", "format_tags=comment:stream=pix_fmt,color_space,color_primaries,"
+        "color_transfer,sample_aspect_ratio,avg_frame_rate,r_frame_rate,nb_frames",
+        "-of", "json", str(path),
+    ))
+    if info.get("format", {}).get("tags", {}).get("comment") != expected_stamp:
+        raise ContractError(f"{path.name}: wrong role stamp", code="plan_stamp_mismatch")
+    streams = info.get("streams", [])
+    if not streams or streams[0].get("pix_fmt") != "yuv420p" or any(
+        streams[0].get(field) != "bt709"
+        for field in ("color_space", "color_primaries", "color_transfer")
+    ):
+        raise ContractError(f"{path.name}: expected BT.709 yuv420p", code="video_format_mismatch")
+    video = streams[0]
+    if (
+        video.get("sample_aspect_ratio") != "1:1"
+        or video.get("nb_frames") != str(frames)
+        or video.get("avg_frame_rate") != f"{fps}/1"
+        or video.get("r_frame_rate") != f"{fps}/1"
+    ):
+        raise ContractError(f"{path.name}: incorrect SAR, rate or length", code="video_format_mismatch")
 
 
 def _save_preview_image(image: Image.Image, target_path: Path, *, quality: int) -> None:
@@ -536,6 +461,8 @@ def _probe_audio_stream_spec(audio_path: Path) -> tuple[int, int]:
             "ffprobe",
             "-protocol_whitelist",
             "file",
+            "-format_whitelist",
+            "wav,flac,mp3",
             "-select_streams",
             "a:0",
             "-show_entries",
@@ -608,9 +535,13 @@ def hybrid_render(
     t0 = time.monotonic()
 
     root = validate_workspace_root(workspace)
-    receipt_path = resolve_workspace_relpath(
-        root, receipt_relpath, must_exist=False, expect_file=True, extensions=(".json",)
-    )
+
+    def _receipt_path() -> Path:
+        return resolve_workspace_relpath(
+            root, receipt_relpath, must_exist=False, expect_file=True, extensions=(".json",)
+        )
+
+    _receipt_path()  # Reject unsafe destinations before starting, then recheck at write time.
 
     raw_job: Any = None
     job_sha: str | None = None
@@ -651,7 +582,7 @@ def hybrid_render(
             input_job_sha256=job_sha,
             timeline_sha256=timeline_sha,
             render_mode=meta["render_mode"],
-            paid=False,  # Phase 1 runtime never executes paid rendering
+            paid=False,  # Offline runtime never executes paid rendering
             status="failed",
             started_at=started_at,
             next_action=next_action,
@@ -665,7 +596,7 @@ def hybrid_render(
             peak_temp_disk_mb=peak_temp_mb,
             temp_cache_cleaned=temp_cleaned,
         )
-        atomic_write_json(receipt_path, receipt)
+        atomic_write_json(_receipt_path(), receipt)
         return receipt
 
     try:
@@ -679,7 +610,7 @@ def hybrid_render(
         if isinstance(raw_job, dict) and raw_job.get("paid") is True:
             return _emit_failure(
                 "paid_mode_forbidden",
-                "Phase 1 offline AVS kernel forbids paid=true render jobs.",
+                "Offline AVS kernel forbids paid=true render jobs.",
                 next_action="set_paid_false",
             )
 
@@ -698,10 +629,19 @@ def hybrid_render(
                         next_action="switch_to_template_or_hybrid_composite",
                     )
 
-        # Fail-closed P2-5 check: template_version must match registered template version
+        # Preserve actionable error codes for invalid clip spans and template versions.
         if isinstance(raw_job, dict) and isinstance(raw_job.get("shots"), list):
             for shot in raw_job["shots"]:
-                if isinstance(shot, dict) and shot.get("kind") == "template":
+                if not isinstance(shot, dict):
+                    continue
+                if shot.get("kind") == "prerendered_clip":
+                    start, end = shot.get("in_frame"), shot.get("out_frame")
+                    if type(start) is int and type(end) is int and end <= start:
+                        return _emit_failure(
+                            "prerendered_clip_frame_out_of_bounds",
+                            f"Shot {shot.get('shot_id', '?')}: out_frame must exceed in_frame",
+                        )
+                elif shot.get("kind") == "template":
                     tid = shot.get("template_id")
                     tv = shot.get("template_version")
                     if tid in TEMPLATE_VERSIONS and tv != TEMPLATE_VERSIONS[tid]:
@@ -720,6 +660,10 @@ def hybrid_render(
                 next_action="fix_job_contract",
             )
         job: dict[str, Any] = raw_job
+        if job["render_mode"] == "ai_video" and any(
+            s["kind"] != "prerendered_clip" for s in job["shots"]
+        ):
+            return _emit_failure("ai_video_requires_clips", "ai_video accepts only local video shots")
         lyrics_spec = effective_lyrics_overlay(job)
 
         # Fail-closed lyrics backend probe early (e.g. libass_unavailable)
@@ -848,6 +792,13 @@ def hybrid_render(
             extensions=(".png", ".jpg", ".jpeg", ".webp"),
         )
 
+        outputs = [final_out_path, thumb_out_path, sheet_out_path]
+        if clean_out_path is not None:
+            outputs.append(clean_out_path)
+        names = {str(p).casefold() for p in outputs}
+        if len(names) != len(outputs) or any(str(p).casefold() in names for p in asset_paths.values()):
+            return _emit_failure("output_path_collision", "Outputs must differ from assets and each other")
+
         # Disk & start budget check
         disk_budget_mb = int(job["qa_policy"]["disk_budget_mb"])
         free_bytes = shutil.disk_usage(root).free
@@ -872,6 +823,20 @@ def hybrid_render(
 
         # Resolve shots contiguously across [0, total_frames)
         resolved_shots = _resolve_shots(job, timeline)
+
+        # Validate the complete CFR source before starting either encoder. Count
+        # only once when multiple shots refer to the same verified asset.
+        counts: dict[Path, int] = {}
+        clip_indices: dict[str, list[int]] = {}
+        for item in resolved_shots:
+            shot = item["shot"]
+            if shot["kind"] == "prerendered_clip":
+                path = asset_paths[shot["asset_id"]]
+                if path not in counts:
+                    counts[path] = ingest_normalizer.count_frames(path, fps)
+                clip_indices[item["shot_id"]] = ingest_normalizer.frame_indices(
+                    shot, counts[path], item["end_frame"] - item["start_frame"]
+                )
 
         # Record template usage counts
         tpl_counts: Counter[tuple[str, str]] = Counter()
@@ -930,13 +895,8 @@ def hybrid_render(
 
         # Precompute per-frame audio features & plan stamp
         audio_states = _build_audio_states(timeline)
-        plan_stamp = "avs-hybrid-v1:" + hashlib.sha256(
-            json.dumps(
-                {"job": job_sha, "timeline": timeline_sha, "digests": input_digests},
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode("utf-8")
-        ).hexdigest()
+        final_stamp = hybrid_plan_stamp("final_mv", input_digests)
+        clean_stamp = hybrid_plan_stamp("clean_mv", input_digests)
 
         # Create isolated temp staging directory inside workspace (cleaned on completion)
         cleanup_temp = bool(job["qa_policy"].get("cleanup_temp_cache", True))
@@ -945,21 +905,6 @@ def hybrid_render(
         stage_clean = temp_dir / "clean_mv.mp4" if clean_out_path is not None else None
         stage_thumb = temp_dir / f"preview_thumbnail{thumb_out_path.suffix.lower()}"
         stage_sheet = temp_dir / f"contact_sheet{sheet_out_path.suffix.lower()}"
-
-        # Pre-decode any prerendered_clip shots
-        decoded_clips: dict[str, list[np.ndarray]] = {}
-        for item in resolved_shots:
-            shot = item["shot"]
-            if shot["kind"] == "prerendered_clip":
-                shot_len = item["end_frame"] - item["start_frame"]
-                decoded_clips[item["shot_id"]] = _decode_prerendered_clip_frames(
-                    asset_paths[shot["asset_id"]],
-                    shot,
-                    width=width,
-                    height=height,
-                    fps=fps,
-                    target_len=shot_len,
-                )
 
         crf = int(out_spec.get("crf", 16))
         abr = int(out_spec.get("audio_bitrate_kbps", 192))
@@ -974,29 +919,29 @@ def hybrid_render(
             total_frames=total_frames,
             crf=crf,
             audio_bitrate_kbps=abr,
-            plan_stamp=plan_stamp,
+            plan_stamp=final_stamp,
         )
         clean_proc = None
         clean_err = None
-        if stage_clean is not None:
-            clean_proc, clean_err = _start_mp4_encoder(
-                output_path=stage_clean,
-                audio_path=audio_path,
-                width=width,
-                height=height,
-                fps=fps,
-                total_frames=total_frames,
-                crf=crf,
-                audio_bitrate_kbps=abr,
-                plan_stamp=plan_stamp,
-            )
-
-        thumb_target_frame = min(total_frames - 1, int(round(total_frames * 0.35)))
-        thumb_frame: np.ndarray | None = None
-        sheet_samples: list[tuple[str, np.ndarray]] = []
-        prev_tail_frame: np.ndarray | None = None
-
         try:
+            if stage_clean is not None:
+                clean_proc, clean_err = _start_mp4_encoder(
+                    output_path=stage_clean,
+                    audio_path=audio_path,
+                    width=width,
+                    height=height,
+                    fps=fps,
+                    total_frames=total_frames,
+                    crf=crf,
+                    audio_bitrate_kbps=abr,
+                    plan_stamp=clean_stamp,
+                )
+
+            thumb_target_frame = min(total_frames - 1, int(round(total_frames * 0.35)))
+            thumb_frame: np.ndarray | None = None
+            sheet_samples: list[tuple[str, np.ndarray]] = []
+            prev_tail_frame: np.ndarray | None = None
+
             assert final_proc.stdin is not None
             for shot_idx, item in enumerate(resolved_shots):
                 sid = item["shot_id"]
@@ -1018,55 +963,68 @@ def hybrid_render(
                 overlay_ids = shot.get("overlay_asset_ids") or []
                 last_shot_rgb: np.ndarray | None = None
 
-                for local_idx in range(shot_len):
-                    global_frame = sf + local_idx
-                    astate = audio_states[global_frame]
+                if shot["kind"] == "prerendered_clip":
+                    source = closing(ingest_normalizer.clip_frames(
+                        asset_paths[shot["asset_id"]], shot, clip_indices[sid],
+                        width=width, height=height, fps=fps, temp_dir=temp_dir,
+                        budget_bytes=disk_budget_mb * 1024 * 1024,
+                    ))
+                else:
+                    source = nullcontext(repeat(None, shot_len))
 
-                    if shot["kind"] == "template":
-                        plate_img = None
-                        pid = shot["params"].get("plate_asset_id")
-                        if pid:
-                            plate_img = loaded_plates.get(pid)
-                        rgb = render_template_frame(
-                            shot["template_id"],
-                            width=width,
-                            height=height,
-                            frame_idx=local_idx,
-                            shot_len=shot_len,
-                            params=shot["params"],
-                            audio_state=astate,
-                            plate_image=plate_img,
-                            font_path=typo_font_path,
-                        )
-                    else:
-                        rgb = decoded_clips[sid][local_idx]
+                with source as frames:
+                    for local_idx, source_frame in zip(range(shot_len), frames, strict=True):
+                        global_frame = sf + local_idx
+                        astate = audio_states[global_frame]
 
-                    # Apply static RGBA asset overlays (part of base visual before lyrics)
-                    for oid in overlay_ids:
-                        ov = loaded_overlays.get(oid)
-                        if ov is not None:
-                            rgb = _composite_rgba_overlay(rgb, ov)
+                        if source_frame is None:
+                            plate_img = None
+                            pid = shot["params"].get("plate_asset_id")
+                            if pid:
+                                plate_img = loaded_plates.get(pid)
+                            rgb = render_template_frame(
+                                shot["template_id"],
+                                width=width,
+                                height=height,
+                                frame_idx=local_idx,
+                                shot_len=shot_len,
+                                params=shot["params"],
+                                audio_state=astate,
+                                plate_image=plate_img,
+                                font_path=typo_font_path,
+                            )
+                        else:
+                            rgb = source_frame
 
-                    # Apply incoming shot transition over opening tr_frames
-                    if tr_kind != "cut" and tr_frames >= 2 and local_idx < tr_frames:
-                        prog = (local_idx + 1) / float(tr_frames + 1)
-                        outgoing = prev_tail_frame if prev_tail_frame is not None else np.full_like(rgb, 20)
-                        rgb = _blend_transition(outgoing, rgb, kind=tr_kind, progress=prog)
+                        # Apply static RGBA asset overlays (part of base visual before lyrics)
+                        for oid in overlay_ids:
+                            ov = loaded_overlays.get(oid)
+                            if ov is not None:
+                                rgb = _composite_rgba_overlay(rgb, ov)
 
-                    last_shot_rgb = rgb
+                        # Apply incoming shot transition over opening tr_frames
+                        if tr_kind != "cut" and tr_frames >= 2 and local_idx < tr_frames:
+                            prog = (local_idx + 1) / float(tr_frames + 1)
+                            outgoing = prev_tail_frame if prev_tail_frame is not None else np.full_like(rgb, 20)
+                            rgb = _blend_transition(outgoing, rgb, kind=tr_kind, progress=prog)
 
-                    # Split 1: Clean MV (before lyrics overlay)
-                    if clean_proc is not None and clean_proc.stdin is not None:
-                        clean_proc.stdin.write(rgb.tobytes())
+                        last_shot_rgb = rgb
 
-                    # Split 2: Final MV (with Pillow RGBA dynamic bilingual lyrics overlay)
-                    final_rgb = lyrics_engine.composite_on_rgb(rgb, global_frame)
-                    final_proc.stdin.write(final_rgb.tobytes())
+                        # Split 1: Clean MV (before lyrics overlay)
+                        if clean_proc is not None and clean_proc.stdin is not None:
+                            clean_proc.stdin.write(rgb.tobytes())
 
-                    if global_frame == thumb_target_frame:
-                        thumb_frame = final_rgb.copy()
-                    if local_idx == mid_local:
-                        sheet_samples.append((sid, final_rgb.copy()))
+                        # Split 2: Final MV (with Pillow RGBA dynamic bilingual lyrics overlay)
+                        final_rgb = lyrics_engine.composite_on_rgb(rgb, global_frame)
+                        final_proc.stdin.write(final_rgb.tobytes())
+
+                        if global_frame == thumb_target_frame:
+                            thumb_frame = final_rgb.copy()
+                        if source_frame is not None and local_idx == shot_len - 1:
+                            # Sample before the generator releases its rewind spool.
+                            peak_temp_mb = max(peak_temp_mb, _dir_size_bytes(temp_dir) / (1024 * 1024))
+                        if local_idx == mid_local and len(sheet_samples) < 16:
+                            sheet_samples.append((sid, final_rgb.copy()))
 
                 prev_tail_frame = last_shot_rgb
 
@@ -1088,6 +1046,13 @@ def hybrid_render(
                     ef_handle.close()
             raise
 
+        _verify_encoded_video(stage_final, final_stamp, fps=fps, frames=total_frames)
+        if stage_clean is not None:
+            _verify_encoded_video(stage_clean, clean_stamp, fps=fps, frames=total_frames)
+        for aid, path in asset_paths.items():
+            if path in counts and sha256_file(path) != input_digests[f"asset:{aid}"]:
+                return _emit_failure("asset_hash_mismatch", f"Asset changed during render: {path.name}")
+
         # Generate preview thumbnail and contact sheet from captured frames
         if thumb_frame is None:
             thumb_frame = sheet_samples[0][1] if sheet_samples else np.full((height, width, 3), 32, dtype=np.uint8)
@@ -1104,6 +1069,9 @@ def hybrid_render(
         peak_temp_mb = max(peak_temp_mb, _dir_size_bytes(temp_dir) / (1024.0 * 1024.0))
 
         # Publish artifacts atomically into declared workspace output paths
+        for path in outputs:
+            resolve_workspace_relpath(root, path.relative_to(root).as_posix(), must_exist=False)
+        _receipt_path()
         final_out_path.parent.mkdir(parents=True, exist_ok=True)
         os.replace(stage_final, final_out_path)
         artifacts: list[dict[str, Any]] = [
@@ -1112,7 +1080,7 @@ def hybrid_render(
                 "relpath": final_rel,
                 "size_bytes": int(final_out_path.stat().st_size),
                 "sha256": sha256_file(final_out_path),
-                "plan_stamp": plan_stamp,
+                "plan_stamp": final_stamp,
             }
         ]
         if stage_clean is not None and clean_out_path is not None and clean_rel is not None:
@@ -1124,7 +1092,7 @@ def hybrid_render(
                     "relpath": clean_rel,
                     "size_bytes": int(clean_out_path.stat().st_size),
                     "sha256": sha256_file(clean_out_path),
-                    "plan_stamp": plan_stamp,
+                    "plan_stamp": clean_stamp,
                 }
             )
         thumb_out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1164,6 +1132,10 @@ def hybrid_render(
             lyric_safe_margin=lyric_safe_margin,
             compute_pcm_sha256=True,
         )
+
+        for item in resolved_shots:
+            if item["shot"].get("mute_source_audio") is False:
+                qa["unchecked"].append(f"{item['shot_id']}: source audio ignored, master only")
 
         elapsed_ms = int(round((time.monotonic() - t0) * 1000.0))
         if qa["verify_ok"] and qa["beat_cut_sync"]["pass"] and not qa["rework_shots"]:
@@ -1210,7 +1182,7 @@ def hybrid_render(
             peak_temp_disk_mb=peak_temp_mb,
             temp_cache_cleaned=temp_cleaned,
         )
-        atomic_write_json(receipt_path, receipt)
+        atomic_write_json(_receipt_path(), receipt)
         return receipt
 
     except ContractError as exc:

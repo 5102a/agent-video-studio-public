@@ -48,3 +48,17 @@ assert verify(project, take) == receipt
 - render 先核对素材并记录 SHA-256，在输出卷的临时目录合成，再复查素材摘要、解码检查和硬链接落盘。失败不替换旧文件。每个 FFmpeg 或 ffprobe 子进程限时 300 秒，实际可用规模还受命令长度和机器资源影响，长片应分段试制。
 - verify 需要工程、实际引用的源媒体和成片。检查轨道类型、解码帧数、视频规格、音轨时长、字幕文本与时间、内嵌工程摘要。plan 回执中的时间表和 render 回执中的 plan 摘要用途不同。摘要覆盖工程与源媒体，无法证明成片未被恶意篡改，也不会识别尚未重新渲染的源脚本更改。
 - 生成代码需单独审阅，在可信本机执行。该工具不提供沙箱。不要在渲染过程中改动素材目录。可选的 [M3 生产模式](production.md) 提供缓存、恢复和技术质检。v1 不做变帧率重采样、多层合成、语音识别或自动发布。
+
+## 离线 MV 混合渲染
+
+MV 使用独立的 [hybrid_render_job.v1](../avs/schemas/hybrid_render_job.v1.schema.json) 作业和 [music_timeline.v1](../avs/schemas/music_timeline.v1.schema.json) 时间轴。合成需要可选的 `art` 依赖和本机 FFmpeg。作业、输入、输出及回执都用工作区相对路径。选择新的输出名并核对所有输入文件原始字节的 SHA-256。
+
+~~~sh
+python -B -m avs hybrid-render --workspace WORKSPACE --job jobs/mv.json --receipt outputs/mv.json
+~~~
+
+- 三种模式都要求 `paid: false`。`ai_video` 只消费已声明的本地 MP4，`code_motion` 只接受模板，`hybrid_composite` 可混排两种镜头。片源音轨始终丢弃。即使 `mute_source_audio: false`，编码器也只读取时间轴绑定的 48 kHz 母带，并在回执 `qa.unchecked` 记录忽略的原声。
+- 视频按显示宽高比居中裁切（`cover`）或补黑边（`contain`）。先按时间戳转成目标 24 或 30 fps，再按左闭右开区间 `[in_frame, out_frame)` 取帧。省略或留空的终点对应最后一帧之后。越界会失败。
+- 第 k 帧读取片段内第 `floor(k × speed)` 帧。变速后若仍短于目标，`once` 失败，`loop` 循环，`ping_pong` 在两端折返且不重复端点，`hold_last` 停在末帧。回放临时文件按镜头释放。调色中的曝光倍率为 `2 ** exposure_ev`，色调按各 RGB 通道乘以 `0.8 + 0.2 × 通道值 / 255`，白色为中性。
+- 两路视频共用静态叠层及转场，只有正片叠加动态歌词。交付前检查每个 MP4 的 `comment` 与回执中对应角色的 `plan_stamp`，并核对文件 SHA-256。`avs.contracts.hybrid_plan_stamp(role, input_digests)` 可从实测输入摘要重算角色戳。旧版共用同一戳的正净版需重新渲染才能获得可验证的新文件。
+- 退出码 0 表示通过技术质检，2 表示需按 `qa.rework_shots` 复查，1 表示输入或执行失败。若工作区根目录或回执路径不安全，则不写回执。
