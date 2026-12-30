@@ -246,9 +246,12 @@ def stage_light(
         phase = -10 * np.hypot(x, y + 0.09)
         falloff = np.clip((np.hypot(x * w, (y + 0.09) * h) / min(w, h) - 0.38) * 5, 0, 1)
     else:
-        # Shafts of light through the drifting foreground haze.
+        # Let the shafts and grain recede into the foreground. Moving
+        # texture under a stationary caption destabilizes fine strokes
+        # during inter-frame compression, even on a very slow pan.
         phase = 7 * x + 4 * y + 1.3 * np.cos(4 * x + t)
-        falloff = 1
+        foreground = np.clip((y - 0.2) * 2.5, 0, 1)
+        falloff = 1 - 0.85 * foreground * np.exp(-((x / 0.65) ** 4))
     # Large 31-bit seeds otherwise quantize the float32 phase to a constant.
     light = 11 * (1 + np.sin(phase + 4.6 * t + seed % 4096)) * min(1, intensity) * falloff
     shaft = np.asarray(Image.fromarray(light).resize((w, h), Image.Resampling.BILINEAR))
@@ -259,11 +262,10 @@ def stage_light(
     if grain:
         rng = np.random.default_rng((seed * 1000003 + frame_idx * 9176 + 17) & 0xFFFFFFFF)
         noise = rng.standard_normal((h, w), dtype="f")
-        if isinstance(falloff, np.ndarray):
-            envelope = Image.fromarray(np.broadcast_to(falloff, (144, 240))).resize(
-                (w, h), Image.Resampling.BILINEAR
-            )
-            noise *= np.asarray(envelope)
+        envelope = Image.fromarray(np.broadcast_to(falloff, (144, 240))).resize(
+            (w, h), Image.Resampling.BILINEAR
+        )
+        noise *= np.asarray(envelope)
         shaft = shaft + np.clip(noise, -2, 2) * (14 * grain)
     # A soft toe and highlight roll-off protect specular lines and the label.
     gray = Image.fromarray(rgb).convert("L")
