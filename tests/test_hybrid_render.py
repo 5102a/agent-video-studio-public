@@ -276,6 +276,13 @@ class HybridRenderCliTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, f"stderr={proc.stderr}\nstdout={proc.stdout}")
         receipt = json.loads((self.ws / "outputs" / "receipt_ok.json").read_text(encoding="utf-8"))
+        sidecar = self.ws / "outputs" / "lyrics_layouts.v1.json"
+        layout = json.loads(sidecar.read_text(encoding="utf-8"))
+        self.assertEqual(layout["schema_version"], "avs.lyrics_layouts.v1")
+        self.assertEqual((layout["width"], layout["height"], layout["fps"]), (1920, 1080, 24))
+        self.assertEqual([x["line_id"] for x in layout["lines"]], ["lyr_001", "lyr_002"])
+        self.assertTrue(all(row["glyphs"] for row in layout["lines"]))
+        self.assertFalse((self.ws / sidecar.name).exists())
         self.assertTrue(validate_render_artifact_receipt(receipt)["ok"])
         if Draft202012Validator is not None:
             schema = load_schema(RENDER_ARTIFACT_RECEIPT_SCHEMA_VERSION)
@@ -491,6 +498,7 @@ class HybridRenderCliTests(unittest.TestCase):
         job["assets"][0].update(relpath="inputs/anomalies.mp4", sha256=sha256_file(source))
         job["qa_policy"].update(max_freeze_ms=750, max_silence_ms=1000)
         qa = self._render(job, "anomalies", 2)["qa"]
+        self.assertFalse((self.ws / "lyrics_layouts.v1.json").exists())
         anomalies = qa["anomalies"]
         self.assertEqual(anomalies["black_frames"]["ranges"], [[0, 24]])
         self.assertEqual(anomalies["freeze_frames"]["shot_ids"], ["black", "flash"])
@@ -552,6 +560,16 @@ class HybridRenderCliTests(unittest.TestCase):
                 self.assertEqual(rec["errors"][0]["code"], code)
                 self.assertFalse((self.ws / "outputs").exists())
 
+    def test_layout_export_preserves_unrelated_files(self):
+        job = self._base_job(shots=[self._template(72)])
+        sidecar = self.ws / "lyrics_layouts.v1.json"
+        original = b'{"keep":true}'
+        sidecar.write_bytes(original)
+        rec = self._render(job, "collision", 1)
+        self.assertEqual(rec["errors"][0]["code"], "output_path_collision")
+        self.assertEqual(sidecar.read_bytes(), original)
+        self.assertFalse((self.ws / "outputs").exists())
+
     def test_video_and_receipt_symlink_escapes_are_rejected(self):
         outside = Path(self.enterContext(tempfile.TemporaryDirectory()))
         external = outside / "external.mp4"
@@ -570,6 +588,12 @@ class HybridRenderCliTests(unittest.TestCase):
                             "--receipt", dest)
             self.assertEqual(proc.returncode, 1)
             self.assertFalse((outside / "receipt.json").exists())
+        target = outside / "layouts.json"
+        target.write_bytes(b"untouched")
+        (self.ws / "lyrics_layouts.v1.json").symlink_to(target)
+        rec = self._render(self._base_job(shots=[self._template(72)]), "layout_link", 1)
+        self.assertEqual(rec["errors"][0]["code"], "symlink_rejected")
+        self.assertEqual(target.read_bytes(), b"untouched")
 
     def test_offbeat_cut_returns_exit_code_2_and_flags_rework_shot(self) -> None:
         total = self.timeline["timing"]["total_frames"]
@@ -649,6 +673,7 @@ class HybridRenderCliTests(unittest.TestCase):
         rec_paid = json.loads((self.ws / "outputs" / "receipt_paid.json").read_text(encoding="utf-8"))
         self.assertTrue(validate_render_artifact_receipt(rec_paid)["ok"])
         self.assertEqual(rec_paid["status"], "failed")
+        self.assertFalse((self.ws / "outputs" / "lyrics_layouts.v1.json").exists())
         self.assertEqual(rec_paid["errors"][0]["code"], "paid_mode_forbidden")
 
         # Case 2: hash mismatch

@@ -3,9 +3,10 @@
 import unittest
 from fractions import Fraction
 from itertools import combinations
+from unittest.mock import patch
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from avs.contracts import effective_lyrics_overlay
 from avs.hybrid_render import _build_audio_states
@@ -16,6 +17,7 @@ from avs.mv_eval_lyrics import Lyrics, area
 from avs.mv_eval_score import MAP
 from avs.mv_eval_visual import edge, hist, reduce_frame, small_region, tv
 from avs.mv_templates import render_template_frame
+from avs.mv_templates._base import StageExposure
 
 STAGES = (
     "rhythm.spectrum_bars",
@@ -49,6 +51,188 @@ def plate():
 
 
 class VisualTests(unittest.TestCase):
+    def test_sidecar_tiles_only_the_painted_fill(self):
+        for w, h in RASTERS:
+            for translation in (None, "Over the bridge"):
+                with self.subTest(width=w, translation=translation):
+                    source = {
+                        "id": "L01",
+                        "text": "末班车驶过桥",
+                        "translation": translation,
+                        "start_ms": 1001,
+                        "end_ms": 4999,
+                        "start_frame": 30,
+                        "end_frame": 150,
+                    }
+                    spec = effective_lyrics_overlay({})
+                    spec["colors"].update(
+                        secondary_hex="#FFFFFF", outline_hex="#000000", outline_width_px=6
+                    )
+                    engine = LyricOverlayEngine(
+                        width=w, height=h, fps=30, lyrics_lines=[source], overlay_spec=spec
+                    )
+                    doc = engine.export_layouts()
+                    self.assertEqual(
+                        set(doc), {"schema_version", "width", "height", "fps", "lines"}
+                    )
+                    self.assertEqual(doc["schema_version"], "avs.lyrics_layouts.v1")
+                    self.assertEqual((doc["width"], doc["height"], doc["fps"]), (w, h, 30))
+                    (row,) = doc["lines"]
+                    self.assertEqual(
+                        set(row), {"line_id", "text", "start_ms", "end_ms", "plate", "glyphs"}
+                    )
+                    self.assertEqual((row["line_id"], row["text"]), ("L01", source["text"]))
+                    self.assertEqual((row["start_ms"], row["end_ms"]), (1001, 4999))
+                    patch = engine.render_full_rgba_frame(72)
+                    self.assertEqual(row["plate"], list(patch.getbbox()))
+                    l, t, r, b = row["plate"]
+                    self.assertTrue(0 <= l < r <= w and 0 <= t < b <= h)
+                    self.assertLess(area(row["plate"]) / (w * h), 0.16)
+                    # Independently reconstruct only the white foreground at
+                    # its true origin. A container or a stroke cannot pass.
+                    mask = Image.new("L", (r - l, b - t))
+                    item = engine.laid_out[0]
+                    for part in item.rows:
+                        font = engine.secondary_font if part.is_translation else engine.primary_font
+                        ImageDraw.Draw(mask).text(
+                            (part.x - l, part.y - t),
+                            part.text,
+                            font=font,
+                            fill=255,
+                            stroke_width=int(font.size <= 56),
+                        )
+                    fill = np.asarray(mask.filter(ImageFilter.GaussianBlur(0.56))) >= 230
+                    measured = np.zeros_like(fill, dtype=int)
+                    self.assertTrue(row["glyphs"])
+                    for box in row["glyphs"]:
+                        self.assertTrue(all(type(value) is int for value in box))
+                        x, y, u, v = box
+                        self.assertTrue(l <= x < u <= r and t <= y < v <= b)
+                        self.assertGreater(min(u - x, v - y), 2)
+                        self.assertTrue(fill[y - t : v - t, x - l : u - l].all())
+                        measured[y - t + 1 : v - t - 1, x - l + 1 : u - l - 1] += 1
+                    cores = np.lib.stride_tricks.sliding_window_view(fill, (3, 3)).all((2, 3))
+                    np.testing.assert_array_equal(measured[1:-1, 1:-1], cores)
+                    self.assertTrue(
+                        (np.asarray(patch.crop(row["plate"]))[measured > 0, :3] >= 229).all()
+                    )
+                    for part in item.rows:
+                        self.assertTrue(measured[part.bbox[1] - t : part.bbox[3] - t].any())
+
+    def test_sidecar_requires_overlay_and_nonblank_cues(self):
+        cue = {"id": "a", "text": "Test", "start_frame": 0, "end_frame": 30}
+        for mode, lines in (
+            ("none", [cue]),
+            ("overlay_layer", []),
+            ("overlay_layer", [dict(cue, text="  ")]),
+        ):
+            engine = LyricOverlayEngine(
+                width=1920, height=1080, fps=30, lyrics_lines=lines, overlay_spec={"mode": mode}
+            )
+            self.assertIsNone(engine.export_layouts())
+        with patch("avs.lyrics_overlay.has_ffmpeg_libass", return_value=True):
+            engine = LyricOverlayEngine(
+                width=1920,
+                height=1080,
+                fps=30,
+                lyrics_lines=[cue],
+                overlay_spec={"mode": "ass_burnin"},
+            )
+            self.assertIsNone(engine.export_layouts())
+
+    def test_stage_exposure_restarts_at_each_shot(self):
+        black = np.zeros((8, 12, 3), dtype="uint8")
+        white = np.full_like(black, 255)
+        for photo, bound in ((False, 0.06), (True, 0.04)):
+            limiter = StageExposure()
+            previous = limiter.apply(black, plate=photo)
+            for target in [white] * 120 + [black] * 120:
+                frame = limiter.apply(target, plate=photo)
+                self.assertLess(np.abs(luma(frame) - luma(previous)).max(), bound)
+                previous = frame
+            np.testing.assert_array_equal(StageExposure().apply(white, plate=photo), white)
+
+    def test_low_gain_stages_with_fast_envelopes(self):
+        # Same slow speed and very fine grain as the production presets.
+        # The source envelope alternates between zero and full scale.
+        setups = (
+            ("rhythm.spectrum_bars", 0.02, 0.72, 0.23, "static"),
+            ("rhythm.pulse_rings", 0.02, 0.72, 0.17, "static"),
+            ("rhythm.geometric_tunnel", 0.01, 1.08, 0.31, "push_in"),
+            ("typo.lyric_focus", 0.015, 0.55, 0.15, "static"),
+            ("plate.ken_burns_image", 0.055, 0.65, 0.19, "pan_right"),
+            ("plate.ken_burns_image", 0.055, 0.65, 0.19, "pull_out"),
+        )
+        for tid, grain, speed, gain, camera in setups:
+            with self.subTest(tid=tid, camera=camera):
+                photo = tid.startswith("plate.")
+                w, h = (180, 320) if camera == "pull_out" else (320, 180)
+                params = {
+                    **PARAMS,
+                    "seed": 2147483647,
+                    "speed": speed,
+                    "grain": grain,
+                    "motion_intensity": gain,
+                    "camera": {"motion": camera, "amount": 0.22},
+                    "audio_reactive": {"enabled": tid.startswith("rhythm."), "smoothing": 0},
+                }
+                shots = [
+                    {
+                        "shot": {"template_id": tid, "params": params},
+                        "start_frame": 0,
+                        "end_frame": 60,
+                    }
+                ]
+                states = _build_audio_states(timeline(30), shots)
+                if tid.startswith("rhythm."):
+                    for band in ("rms", "low", "mid", "onset", "beat_pulse"):
+                        steps = np.diff([state[band] for state in states])
+                        self.assertLessEqual(np.abs(steps).max(), 0.045001)
+                        self.assertGreater(np.ptp(steps), 0)
+                art = plate().resize((2 * w, 2 * h))
+                exposure = StageExposure()
+                flashes = Flash()
+                previous = None
+                mad, thumbnails = [], []
+                for i, state in enumerate(states):
+                    sleeve = tid == "typo.lyric_focus"
+                    if sleeve:
+                        state["center_lyrics"] = True
+                        if i == 30:
+                            params = {**params, "seed": 42}
+                    frame = render_template_frame(
+                        tid,
+                        width=w,
+                        height=h,
+                        frame_idx=i % 30 if sleeve else i,
+                        shot_len=180,
+                        params=params,
+                        audio_state=state,
+                        plate_image=art,
+                        exposure=exposure,
+                    )
+                    flashes.frame(Fraction(i, 30), frame)
+                    thumb = (
+                        Image.fromarray(frame).convert("L").resize((48, 48), Image.Resampling.BOX)
+                    )
+                    thumbnails.append(np.asarray(thumb, dtype="f"))
+                    if previous is not None:
+                        diff = np.abs(frame.astype("f") - previous) / 255
+                        mad.append(diff.mean())
+                        if tid.startswith("rhythm.") or photo:
+                            bound = 0.04 if photo else 0.06
+                            self.assertLess(diff.max(), bound)
+                            self.assertLess(np.abs(luma(frame) - luma(previous)).max(), bound)
+                    previous = frame
+                self.assertGreater(min(mad), 0.002)
+                self.assertLess(max(mad), 0.020)
+                if tid == "typo.lyric_focus":
+                    self.assertGreaterEqual(min(mad), 0.005)
+                self.assertGreater(np.mean(np.abs(np.diff(thumbnails, axis=0))), 0.5)
+                self.assertFalse(flashes.unknown)
+                self.assertEqual(flashes.red.maximum, 0)
+                self.assertLessEqual(flashes.general.maximum, 1)
+
     def test_default_bilingual_layout_contrast_and_coverage(self):
         for w, h in RASTERS:
             for fps in (24, 30):
