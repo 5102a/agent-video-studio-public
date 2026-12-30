@@ -116,18 +116,37 @@ def render_lyric_focus(
 ) -> np.ndarray:
     unit = min(width, height)
     cx, cy = width / 2, height * 0.42
+    # Leave the centre of the sleeve unprinted for large karaoke text.
+    # This is a shot-level composition, including during gaps between cues.
+    centered = audio_state.get("center_lyrics", False)
+    if centered:
+        if width >= height:
+            cx = 0.20 * width
+        else:
+            cy = 0.235 * height
     # The sleeve follows the track. Resetting this bright line on each
     # shot cuts it back to black just before the playhead crosses it again.
     phase = audio_state.get("track_progress", frame_phase(frame_idx, shot_len))
-    t = frame_idx / audio_state.get("fps", 30) * float(params.get("speed", 1))
+    t = (
+        audio_state.get("track_frame", frame_idx)
+        / audio_state.get("fps", 30)
+        * float(params.get("speed", 1))
+    )
     drive = min(1, reactive_value(params, audio_state))
     accent = lerp_rgb((255, 173, 102), parse_palette(params)[2], 0.1)
     x, y = np.meshgrid(np.linspace(-1, 1, 256), np.linspace(-1, 1, 160))
-    glow = np.exp(-1.6 * ((x + 0.22 * math.cos(t)) ** 2 + (y + 0.2) ** 2))
-    field = np.array([28, 18, 24]) + glow[..., None] * (89, 41, 20)
+    glow = np.exp(
+        -3 * ((x + 1 - 2 * cx / width + 0.13 * math.cos(t)) ** 2 + (y + 1 - 2 * cy / height) ** 2)
+    )
+    if centered:
+        glow *= 1 - 0.74 * np.exp(-((x / 0.38) ** 4 + (y / 0.34) ** 4))
+    field = np.array([26, 20, 27]) + glow[..., None] * (67, 32, 21)
     img = Image.fromarray(field.astype("uint8")).resize((width, height))
     draw = ImageDraw.Draw(img, "RGBA")
     radius = min(unit * 0.33, height * 0.248)
+    if centered:
+        # Keep space between the index marks, the sleeve and the lyric card.
+        radius = min(radius, (min(cx, cy) - 0.07 * unit) / 1.23, 0.216 * unit)
 
     def disc(r):
         return (cx - r, cy - r, cx + r, cy + r)
@@ -139,6 +158,8 @@ def render_lyric_focus(
         outline=(*accent, 117),
         width=max(1, unit // 640),
     )
+    if centered:
+        draw.ellipse(disc(radius * 1.22), outline=(*accent, 100), width=max(1, unit // 520))
     for k in range(96):
         angle = k * math.tau / 96
         u, v = math.cos(angle), math.sin(angle)
@@ -149,9 +170,9 @@ def render_lyric_focus(
             fill=(*accent, 184),
             width=max(1, unit // 480),
         )
-    breath = 1.03 + 0.035 * drive + 0.016 * math.sin(2 * t)
-    draw.ellipse(disc(radius * breath), outline=(*accent, 52), width=max(1, unit // 280))
-    draw.ellipse(disc(radius), fill=(22, 17, 24), outline=(*accent, 156), width=max(1, unit // 400))
+    breath = 1.056 + 0.014 * drive + 0.012 * math.sin(2 * t)
+    draw.ellipse(disc(radius * breath), outline=(*accent, 30), width=max(1, unit // 280))
+    draw.ellipse(disc(radius), fill=(21, 19, 29), outline=(*accent, 156), width=max(1, unit // 400))
     for j in range(1, 30):
         r = radius * (1 - j * 0.022)
         draw.ellipse(
@@ -159,14 +180,15 @@ def render_lyric_focus(
             outline=(164, 131, 100, 110 if j % 5 else 182),
             width=max(1, round(radius * (0.011 if j % 5 else 0.018))),
         )
-    for offset in (0, 180):
-        for arc, opacity in ((38, 14), (18, 13), (8, 10)):
-            angle = 21 * t + offset
-            draw.pieslice(
-                disc(radius * 0.99), angle - arc, angle + arc, fill=(255, 207, 151, opacity)
-            )
+    # A continuous pair of rotating reflections, without stepped pie edges.
+    a, b = np.meshgrid(np.linspace(-1, 1, 192), np.linspace(-1, 1, 192))
+    angle = np.arctan2(b, a) - 0.52 * t
+    shine = np.cos(angle) ** 12 * np.clip((1 - np.hypot(a, b)) * 14, 0, 1)
+    diameter = round(2 * radius)
+    mask = Image.fromarray((shine * 34).astype("uint8")).resize((diameter, diameter))
+    img.paste((239, 212, 181), (round(cx - radius), round(cy - radius)), mask)
     draw.ellipse(
-        disc(radius * 0.338), fill=(183, 81, 49), outline=accent, width=max(1, unit // 360)
+        disc(radius * 0.338), fill=(173, 99, 71), outline=accent, width=max(1, unit // 360)
     )
     draw.ellipse(disc(radius * 0.27), outline=(255, 211, 160), width=max(1, unit // 450))
     draw.ellipse(disc(radius * 0.12), fill=(255, 213, 174))

@@ -9,13 +9,21 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from ._base import (
+    apply_camera_motion,
     ensure_nonblack_bg,
+    frame_phase,
     lerp_rgb,
     parse_palette,
     reactive_value,
     resize_rgb_array,
     vertical_gradient_field,
 )
+
+
+def _backdrop(field, width, height, params, frame_idx, shot_len):
+    """Move the light field behind the display, keeping its bright dial fixed."""
+    rgb = apply_camera_motion(field.astype("uint8"), params, frame_phase(frame_idx, shot_len))
+    return Image.fromarray(rgb).resize((width, height))
 
 
 def render_spectrum_bars(
@@ -43,7 +51,7 @@ def render_spectrum_bars(
     glow = np.exp(-5 * (y + 0.09) ** 2 - 1.7 * x**2)
     bg = np.array(lerp_rgb((5, 13, 38), cols[0], 0.08)) + glow[..., None] * (10, 28, 66)
     bg += np.exp(-34 * y**2)[..., None] * (4, 16, 22)
-    img = Image.fromarray(bg.astype("uint8")).resize((width, height))
+    img = _backdrop(bg, width, height, params, frame_idx, shot_len)
     # Composite once. Drawing translucent lines straight onto RGB compounds
     # coverage at every join, especially where the waveform changes direction.
     stage = Image.new("RGBA", img.size)
@@ -94,7 +102,7 @@ def render_spectrum_bars(
         energy = bands[b] * (1 - f) + bands[b + 1] * f
         ripple = math.sin(2.1 * t + k * 0.52 + seed) * math.cos(1.3 * t - k * 0.25)
         shape = (1 - 0.58 * d) * (0.84 + 0.16 * math.cos(k * 1.75 + seed))
-        level = 0.19 + gain * (0.5 * energy + 0.14 * react + 0.14 * beat + 0.14 * ripple)
+        level = 0.27 + gain**0.5 * (0.47 * energy + 0.14 * react + 0.14 * beat + 0.12 * ripple)
         length = height * 0.37 * shape * max(0.2, min(1, level))
         color = lerp_rgb(aqua, violet, d)
         # Keep the bright emitter stationary. Only the lower-luminance
@@ -113,7 +121,7 @@ def render_spectrum_bars(
                 )
             draw.line(
                 (px - radius, cy - unit * 0.029 - length, px + radius, cy - unit * 0.029 - length),
-                fill=(*color, 37),
+                fill=(*color, 29),
                 width=max(1, unit // 310),
             )
     img.paste(stage, mask=stage)
@@ -129,52 +137,61 @@ def render_pulse_rings(
     audio_state: dict[str, float],
 ) -> np.ndarray:
     cols = parse_palette(params)
-    c0 = ensure_nonblack_bg(cols[0], 26)
-    c1 = cols[1]
-    c2 = cols[2]
-    seed = int(params.get("seed", 12))
-    speed = float(params.get("speed", 1.0))
+    unit = min(width, height)
+    cx, cy = width / 2, height / 2
+    drive = min(1, reactive_value(params, audio_state))
+    beat = audio_state.get("beat_pulse", 0)
     density = float(params.get("density", 0.6))
-    react = reactive_value(params, audio_state)
-    beat = float(audio_state.get("beat_pulse", 0.0))
-    t = frame_idx * 0.045 * max(0.3, speed)
-
-    sw, sh = (320, 180) if width >= height else (180, 320)
-    yy = np.linspace(-1.0, 1.0, sh, dtype=np.float32)[:, None]
-    xx = np.linspace(-1.0, 1.0, sw, dtype=np.float32)[None, :]
-    r = np.sqrt((xx * (sw / float(sh))) ** 2 + yy ** 2)
-    glow = np.exp(-((r / (0.65 + 0.25 * react)) ** 2))
-    field = np.array(c0, dtype=np.float32)[None, None, :] + glow[:, :, None] * np.array(c1, dtype=np.float32) * 0.55
-    img = Image.fromarray(resize_rgb_array(np.clip(field, 0, 255).astype(np.uint8), width, height), mode="RGB")
+    speed = min(1.5, float(params.get("speed", 1)))
+    intensity = min(1, float(params.get("motion_intensity", 1)))
+    t = audio_state.get("travel", frame_idx / audio_state.get("fps", 30)) * speed
+    t += int(params.get("seed", 12)) % 113
+    ice = lerp_rgb((105, 215, 248), cols[1], 0.22)
+    amber = lerp_rgb((255, 172, 100), cols[2], 0.22)
+    x, y = np.meshgrid(np.linspace(-1, 1, 256), np.linspace(-1, 1, 160))
+    r = np.hypot(x * width, y * height) / unit
+    bloom = np.exp(-3.5 * r**2)
+    field = np.array(lerp_rgb((7, 14, 34), cols[0], 0.06)) + bloom[..., None] * (15, 33, 55)
+    img = _backdrop(field, width, height, params, frame_idx, shot_len)
     draw = ImageDraw.Draw(img, "RGBA")
 
-    cx, cy = width * 0.5, height * 0.5
-    max_r = math.hypot(cx, cy) * 0.92
-    n_rings = int(6 + 10 * density)
-    for i in range(n_rings):
-        u = (i / float(n_rings) + t * 0.45) % 1.0
-        rad = (0.06 + 0.94 * (u ** 1.3)) * max_r
-        fade = math.sin(u * math.pi)
-        w_px = max(2, int((2.0 + 7.0 * (1.0 - u)) * (1.0 + 0.35 * beat)))
-        col = lerp_rgb(c1, c2, u)
-        alpha = int(min(245, max(25, 225 * fade)))
-        draw.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(*col, alpha), width=w_px)
+    def disc(radius):
+        return cx - radius, cy - radius, cx + radius, cy + radius
 
-    # Radial beat tick spokes
-    n_ticks = 36
-    base_r = min(width, height) * (0.14 + 0.03 * beat)
-    for k in range(n_ticks):
-        ang = (k / float(n_ticks)) * math.tau + t * 0.35 + seed * 0.1
-        ext = min(width, height) * (0.04 + 0.08 * (0.5 + 0.5 * math.sin(k * 3 + t * 3.0)) + 0.06 * react)
-        x0 = cx + math.cos(ang) * base_r
-        y0 = cy + math.sin(ang) * base_r
-        x1 = cx + math.cos(ang) * (base_r + ext)
-        y1 = cy + math.sin(ang) * (base_r + ext)
-        draw.line((x0, y0, x1, y1), fill=(*c2, 195), width=3)
-
-    core_r = min(width, height) * (0.06 + 0.025 * beat + 0.015 * react)
-    draw.ellipse((cx - core_r, cy - core_r, cx + core_r, cy + core_r), fill=(*c2, 230))
-    return np.asarray(img, dtype=np.uint8)
+    # Translucent, broad ripples travel outwards from a stationary oscillator.
+    # Fade both ends of each cycle to avoid a reset at the centre.
+    count = round(6 + 6 * density)
+    far = math.hypot(cx, cy)
+    for k in range(count):
+        u = ((k + t * (0.38 + 0.4 * intensity)) % count) / count
+        radius = 0.12 * unit + (far - 0.12 * unit) * u**1.25
+        ink = lerp_rgb(ice, amber, u)
+        alpha = round((33 + 9 * drive) * math.sin(math.pi * u))
+        draw.ellipse(disc(radius), outline=(*ink, alpha), width=max(1, unit // 160))
+    for k in range(64):
+        a = math.tau * k / 64
+        x, y = math.cos(a), math.sin(a)
+        start = 0.148 * unit
+        length = 0.033 + intensity * (0.017 * math.cos(4 * a + 2 * t) + 0.04 * beat)
+        draw.line(
+            (
+                cx + x * start,
+                cy + y * start,
+                cx + x * (start + unit * length),
+                cy + y * (start + unit * length),
+            ),
+            fill=(*ice, 37),
+            width=max(1, unit // 220),
+        )
+    for k in range(6):
+        radius = unit * (0.045 + 0.016 * k)
+        draw.ellipse(
+            disc(radius),
+            outline=(*lerp_rgb(amber, ice, k / 5), 196 - k * 14),
+            width=max(1, round(unit * 0.006)),
+        )
+    draw.ellipse(disc(unit * 0.027), fill=(*amber, 226))
+    return np.asarray(img)
 
 
 def render_particle_burst(
@@ -250,12 +267,18 @@ def render_geometric_tunnel(
     # envelope by absolute time would reverse the dolly on every decay.
     t = audio_state.get("travel", frame_idx / audio_state.get("fps", 30)) * speed
     t += (int(params.get("seed", 0)) % 13) / 4
+    # Project push/pull into depth. Scaling the composited fine rails with
+    # integer crop boxes makes their edges jump on every crop-size change.
+    cam = params.get("camera", {})
+    if cam.get("motion") in ("push_in", "pull_out"):
+        direction = 1 if cam["motion"] == "push_in" else -1
+        t += direction * 4 * cam.get("amount", 0) * frame_phase(frame_idx, shot_len)
     count = int(10 + params.get("density", 0.6) * 8)
     x, y = np.meshgrid(np.linspace(-1, 1, 256), np.linspace(-0.91, 1.09, 160))
     radius = np.hypot(x * width / unit, y * height / unit)
     bloom = np.exp(-(radius**2) * 2.2)
     field = np.array(lerp_rgb((35, 10, 53), cols[0], 0.1)) + bloom[..., None] * (54, 23, 65)
-    img = Image.fromarray(field.astype("uint8")).resize((width, height))
+    img = _backdrop(field, width, height, params, frame_idx, shot_len)
     draw = ImageDraw.Draw(img, "RGBA")
     pink = lerp_rgb((252, 84, 177), cols[2], 0.12)
     ice = lerp_rgb((129, 148, 255), cols[1], 0.14)
@@ -296,7 +319,7 @@ def render_geometric_tunnel(
         z = ((k + t * 1.65) % count) / count
         r = inner * (far / inner) ** z
         ink = lerp_rgb(ice, pink, 0.5 + 0.5 * math.cos(9 * z))
-        opacity = int((38 + 12 * react) * min(1, 10 * z))
+        opacity = int((31 + 8 * react) * min(1, 10 * z))
         gate(r, (*ink, opacity), 0.002 + 0.009 * z)
         gate(r * 1.037, (*ink, opacity // 2), 0.002)
     img.paste(gates, mask=gates)

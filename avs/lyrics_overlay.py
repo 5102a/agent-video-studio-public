@@ -335,6 +335,9 @@ class _LaidOutRow:
 @dataclass(frozen=True)
 class _LaidOutLine:
     line_id: str
+    text: str
+    start_ms: int
+    end_ms: int
     start_frame: int
     end_frame: int
     rows: tuple[_LaidOutRow, ...]
@@ -343,6 +346,33 @@ class _LaidOutLine:
     min_v_ratio: float
     overflow: bool
     font_size: int
+
+
+def _ink_rectangles(mask: Image.Image, x: int, y: int) -> list[list[int]]:
+    """Tile the one-pixel interior of solid ink, then restore its border.
+
+    Every interior pixel is measured exactly once after the evaluator's inset.
+    Adjacent boxes can share border pixels, never holes or stroke pixels.
+    """
+    solid = np.asarray(mask) >= math.ceil(0.9 * 255)
+    if min(solid.shape) < 3:
+        return []
+    core = np.lib.stride_tricks.sliding_window_view(solid, (3, 3)).all(axis=(2, 3))
+    rectangles = []
+    previous = {}
+    for i, row in enumerate(core):
+        current = {}
+        edges = np.flatnonzero(np.diff(np.r_[False, row, False]))
+        for left, right in edges.reshape(-1, 2).tolist():
+            rect = previous.get((left, right))
+            if rect is None:
+                rect = [x + left, y + i, x + right + 2, y + i + 3]
+                rectangles.append(rect)
+            else:
+                rect[3] += 1
+            current[left, right] = rect
+        previous = current
+    return rectangles
 
 
 class LyricOverlayEngine:
@@ -399,6 +429,11 @@ class LyricOverlayEngine:
         self.primary_rgb = hex_to_rgb(str(cols.get("primary_hex", "#FFFFFF")))
         self.secondary_rgb = hex_to_rgb(str(cols.get("secondary_hex", "#D6E4FF")))
         self.outline_rgb = hex_to_rgb(str(cols.get("outline_hex", "#0A0E1A")))
+        # Leave headroom above video black. A zero-code stroke next to a
+        # tinted glyph can alternate between black and pure chroma residue
+        # after 4:2:0 conversion, even with a completely static text mask.
+        if max(self.outline_rgb) < 16:
+            self.outline_rgb = tuple(c + 16 - max(self.outline_rgb) for c in self.outline_rgb)
         self.outline_width = max(0, round(float(cols.get("outline_width_px", 3.0))))
         self.shadow_opacity = max(0.0, min(1.0, float(cols.get("shadow_opacity", 0.6))))
         self.shadow_offset = max(2, round(self.font_size_px * 0.06))
@@ -420,7 +455,7 @@ class LyricOverlayEngine:
             n = max(1, round(self.fps * 0.15))
             self._ramps[item.line_id] = (
                 (max(0, min(n, gap_in // 2)), max(0, min(n, gap_out // 2)))
-                if self.animation == "fade"
+                if self.animation in ("fade", "slide_up", "karaoke_fill")
                 else (0, 0)
             )
 
@@ -547,6 +582,11 @@ class LyricOverlayEngine:
             self.laid_out.append(
                 _LaidOutLine(
                     line_id=str(line["id"]),
+                    text=text,
+                    start_ms=int(
+                        line.get("start_ms", round(line["start_frame"] * 1000 / self.fps))
+                    ),
+                    end_ms=int(line.get("end_ms", round(line["end_frame"] * 1000 / self.fps))),
                     start_frame=int(line["start_frame"]),
                     end_frame=int(line["end_frame"]),
                     rows=tuple(laid_rows),
@@ -557,6 +597,49 @@ class LyricOverlayEngine:
                     font_size=size,
                 )
             )
+
+    def _fill_mask(self, item, row, text, size, origin):
+        """Rasterize the actual foreground separately from stroke and shadow."""
+        font = self._font(item.font_size, row.is_translation)
+        mask = Image.new("L", size)
+        # Give small serif hairlines a little optical weight within the outline.
+        weight = int(font.size <= 56 and self.outline_width > 1)
+        ImageDraw.Draw(mask).text(origin, text, font=font, fill=255, stroke_width=weight)
+        return mask
+
+    def export_layouts(self) -> dict[str, Any] | None:
+        """Export settled cue geometry in half-open, native raster coordinates."""
+        if self.mode != "overlay_layer" or not self.laid_out:
+            return None
+        lines = []
+        for item in self.laid_out:
+            left, top, right, bottom = item.union_bbox
+            left, top = max(0, left), max(0, top)
+            right, bottom = min(self.width, right), min(self.height, bottom)
+            fill = Image.new("L", (right - left, bottom - top))
+            for row in item.rows:
+                origin = row.x - left, row.y - top
+                ink = self._fill_mask(item, row, row.text, fill.size, origin)
+                fill.paste(255, mask=ink)
+            if item.font_size >= 32:
+                fill = fill.filter(ImageFilter.GaussianBlur(0.56))
+            lines.append(
+                {
+                    "line_id": item.line_id,
+                    "text": item.text,
+                    "start_ms": item.start_ms,
+                    "end_ms": item.end_ms,
+                    "plate": [left, top, right, bottom],
+                    "glyphs": _ink_rectangles(fill, left, top),
+                }
+            )
+        return {
+            "schema_version": "avs.lyrics_layouts.v1",
+            "width": self.width,
+            "height": self.height,
+            "fps": self.fps,
+            "lines": lines,
+        }
 
     def evaluate_safe_margins(self) -> dict[str, Any]:
         """Return exact ``qa.lyric_safe_margin`` report dict for receipt emission."""
@@ -616,13 +699,13 @@ class LyricOverlayEngine:
         karaoke_u = 1.0
         typewriter_u = 1.0
         scale_pop = 1.0
-        seconds = 0.30 if self.animation == "fade" else 0.25
+        seconds = 0.30 if self.animation in ("fade", "slide_up", "karaoke_fill") else 0.25
         fade_frames = max(1, min(round(self.fps * seconds), dur // 4))
         is_steady = False
 
         if self.animation == "none":
             is_steady = True
-        elif self.animation == "fade":
+        elif self.animation in ("fade", "slide_up", "karaoke_fill"):
             # A scheduled syllable must already be legible at its first frame.
             # Ramp the full card together, keeping glyph coverage >= 50%.
             a, b = self._ramps[item.line_id]
@@ -634,20 +717,13 @@ class LyricOverlayEngine:
                 alpha_mul = (
                     smoothstep(0.5 + 0.5 * edge / max(1, fade_frames // 2)) if dur > 2 else 1.0
                 )
-            is_steady = alpha_mul == 1
-        elif self.animation == "slide_up":
-            if local < fade_frames:
-                u = smoothstep((local + 1) / float(fade_frames + 1))
-                alpha_mul = u
-                dy_shift = round((1.0 - u) * self.font_size_px * 0.45)
-            elif local >= dur - fade_frames:
-                alpha_mul = smoothstep((dur - local) / float(fade_frames + 1))
-            else:
-                is_steady = True
-        elif self.animation == "karaoke_fill":
-            karaoke_u = smoothstep(min(1.0, progress * 1.15))
-            if local < fade_frames:
-                alpha_mul = smoothstep((local + 1) / float(fade_frames + 1))
+            # Settle before the reading window. Moving opaque thin strokes
+            # across the same pixel creates repeated high-contrast reversals.
+            if self.animation == "slide_up" and local < 0:
+                dy_shift = round(self.font_size_px * 0.45 * (1 - 2 * alpha_mul) ** 3)
+            if self.animation == "karaoke_fill":
+                karaoke_u = smoothstep(progress * 1.15)
+            is_steady = alpha_mul == 1 and karaoke_u == 1
         elif self.animation == "word_pop":
             if local < fade_frames:
                 u = smoothstep((local + 1) / float(fade_frames + 1))
@@ -672,7 +748,6 @@ class LyricOverlayEngine:
 
         patch = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
         draw = ImageDraw.Draw(patch, "RGBA")
-        main_alpha = 255
         shadow_alpha = round(255 * self.shadow_opacity)
 
         draw.rounded_rectangle(
@@ -704,41 +779,16 @@ class LyricOverlayEngine:
                     stroke_fill=(6, 9, 15, shadow_alpha) if sw > 0 else None,
                 )
 
+            if sw:
+                draw.text((rx, ry), text, font=font, fill=(*self.outline_rgb, 255), stroke_width=sw)
+            ink = self._fill_mask(item, row, text, patch.size, (rx, ry))
             if self.animation == "karaoke_fill" and not row.is_translation:
-                # Base unhighlighted text in secondary color, swept left-to-right by primary color
-                base_layer = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-                ImageDraw.Draw(base_layer, "RGBA").text(
-                    (rx, ry),
-                    text,
-                    font=font,
-                    fill=(*self.secondary_rgb, main_alpha),
-                    stroke_width=sw,
-                    stroke_fill=(*self.outline_rgb, main_alpha) if sw > 0 else None,
-                )
-                hi_layer = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-                ImageDraw.Draw(hi_layer, "RGBA").text(
-                    (rx, ry),
-                    text,
-                    font=font,
-                    fill=(*self.primary_rgb, main_alpha),
-                    stroke_width=sw,
-                    stroke_fill=(*self.outline_rgb, main_alpha) if sw > 0 else None,
-                )
-                split_x = max(0, min(pw, round((row.bbox[0] - px0) + row.width * karaoke_u)))
-                if split_x > 0:
-                    hi_crop = hi_layer.crop((0, 0, split_x, ph))
-                    base_layer.paste(hi_crop, (0, 0))
-                patch = Image.alpha_composite(patch, base_layer)
-                draw = ImageDraw.Draw(patch, "RGBA")
+                split_x = max(0, min(pw, round(row.bbox[0] - px0 + row.width * karaoke_u)))
+                colors = Image.new("RGBA", patch.size, self.secondary_rgb)
+                colors.paste(self.primary_rgb, (0, 0, split_x, ph))
+                patch.paste(colors, mask=ink)
             else:
-                draw.text(
-                    (rx, ry),
-                    text,
-                    font=font,
-                    fill=(*rgb, main_alpha),
-                    stroke_width=sw,
-                    stroke_fill=(*self.outline_rgb, main_alpha) if sw > 0 else None,
-                )
+                patch.paste((*rgb, 255), mask=ink)
 
         # A narrow optical edge rolls off subpixel stair steps before chroma
         # subsampling. Keep the card interior still through the whole cue.

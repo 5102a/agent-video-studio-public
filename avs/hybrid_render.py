@@ -42,8 +42,8 @@ from .contracts import (
 )
 from .lyrics_overlay import LyricOverlayEngine, require_lyrics_backend, resolve_font_spec
 from .mv_qa import build_render_receipt, empty_qa_block, run_mv_qa
-from .mv_templates import SMOOTHED_STAGES, render_template_frame
-from .mv_templates._base import smoothstep
+from .mv_templates import RHYTHM_STAGES, SMOOTHED_STAGES, render_template_frame
+from .mv_templates._base import StageExposure, smoothstep
 from .receipt import utc_now_iso
 
 _SAFE_ID_FALLBACK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -197,20 +197,29 @@ def _build_audio_states(
         )
     # Evaluate the EMA at a fixed time constant across both delivery rates.
     # Pre-integration keeps a random seek independent of render order.
-    decay = [0.8 ** (30 / fps)] * total_frames
+    decay = [(0.8 ** (30 / fps), False)] * total_frames
     for item in shots or ():
         shot = item["shot"]
         smoothing = 0.0
         if shot.get("template_id") in SMOOTHED_STAGES:
             smoothing = float(shot["params"].get("audio_reactive", {}).get("smoothing", 0.8))
+        rhythm = shot.get("template_id") in RHYTHM_STAGES
+        if rhythm:
+            smoothing = max(0.9, smoothing)
         start, end = item["start_frame"], item["end_frame"]
-        decay[start:end] = [smoothing ** (30 / fps)] * (end - start)
+        decay[start:end] = [(smoothing ** (30 / fps), rhythm)] * (end - start)
     travel = 0.0
     previous = states[0]
-    for index, (state, factor) in enumerate(zip(states, decay, strict=True)):
+    limit = 0.045 * 30 / fps
+    for index, (state, (factor, rhythm)) in enumerate(zip(states, decay, strict=True)):
         for key, value in state.items():
-            state[key] = previous[key] * factor + value * (1 - factor)
+            if rhythm:
+                delta = (value - previous[key]) * (1 - factor)
+                state[key] = previous[key] + min(limit, max(-limit, delta))
+            else:
+                state[key] = previous[key] * factor + value * (1 - factor)
         state["fps"] = fps
+        state["track_frame"] = index
         state["track_progress"] = index / max(1, total_frames - 1)
         state["travel"] = travel
         travel += (0.72 + 0.4 * state["rms"] + 0.55 * state["beat_pulse"]) / fps
@@ -563,7 +572,11 @@ def hybrid_render(
             root, receipt_relpath, must_exist=False, expect_file=True, extensions=(".json",)
         )
 
-    _receipt_path()  # Reject unsafe destinations before starting, then recheck at write time.
+    receipt_path = _receipt_path()
+    layout_rel = Path(receipt_relpath).with_name("lyrics_layouts.v1.json").as_posix()
+
+    def _layout_path() -> Path:
+        return resolve_workspace_relpath(root, layout_rel, must_exist=False)
 
     raw_job: Any = None
     job_sha: str | None = None
@@ -892,6 +905,23 @@ def hybrid_render(
             custom_font_path=custom_font_path,
         )
         lyric_safe_margin = lyrics_engine.evaluate_safe_margins()
+        layouts = lyrics_engine.export_layouts()
+        if layouts is not None:
+            destination = _layout_path()
+            if any(
+                str(destination).casefold() == str(p).casefold()
+                for p in (receipt_path, job_path, tl_path, *asset_paths.values())
+            ):
+                return _emit_failure("output_path_collision", "Lyric sidecar overlaps another file")
+            if destination.exists():
+                existing, _ = load_contract_json(destination, max_bytes=MAX_TIMELINE_BYTES)
+                if (
+                    not isinstance(existing, dict)
+                    or existing.get("schema_version") != layouts["schema_version"]
+                ):
+                    return _emit_failure(
+                        "output_path_collision", "Unrelated file at lyric sidecar path"
+                    )
 
         # Shared CJK font path for typo.* templates
         typo_font_path_obj, _, _ = resolve_font_spec(
@@ -983,6 +1013,7 @@ def hybrid_render(
                     tr_frames = max(0, shot_len - 1)
 
                 overlay_ids = shot.get("overlay_asset_ids") or []
+                exposure = StageExposure()
                 last_shot_rgb: np.ndarray | None = None
 
                 if shot["kind"] == "prerendered_clip":
@@ -998,6 +1029,8 @@ def hybrid_render(
                     for local_idx, source_frame in zip(range(shot_len), frames, strict=True):
                         global_frame = sf + local_idx
                         astate = audio_states[global_frame]
+                        if lyrics_spec["mode"] != "none" and lyrics_engine.laid_out:
+                            astate["center_lyrics"] = lyrics_engine.position == "middle_center"
 
                         if source_frame is None:
                             plate_img = None
@@ -1014,6 +1047,7 @@ def hybrid_render(
                                 audio_state=astate,
                                 plate_image=plate_img,
                                 font_path=typo_font_path,
+                                exposure=exposure,
                             )
                         else:
                             rgb = source_frame
@@ -1204,6 +1238,8 @@ def hybrid_render(
             peak_temp_disk_mb=peak_temp_mb,
             temp_cache_cleaned=temp_cleaned,
         )
+        if layouts is not None:
+            atomic_write_json(_layout_path(), layouts)
         atomic_write_json(_receipt_path(), receipt)
         return receipt
 

@@ -12,6 +12,7 @@ from ..contracts import TEMPLATE_ALLOWLIST, TEMPLATE_VERSIONS, ContractError
 from ._base import (
     TEMPLATE_CATALOG_VERSION,
     TEMPLATE_VERSION,
+    StageExposure,
     apply_camera_motion,
     apply_post_effects,
     frame_phase,
@@ -35,7 +36,14 @@ from .rhythm import (
 )
 from .typo import opening_card, render_kinetic_title, render_lyric_focus
 
-SMOOTHED_STAGES = frozenset({"rhythm.spectrum_bars", "rhythm.geometric_tunnel", "typo.lyric_focus"})
+RHYTHM_STAGES = frozenset(
+    {
+        "rhythm.spectrum_bars",
+        "rhythm.pulse_rings",
+        "rhythm.geometric_tunnel",
+    }
+)
+SMOOTHED_STAGES = RHYTHM_STAGES | {"typo.lyric_focus"}
 
 
 _REGISTRY: dict[str, Callable[..., np.ndarray]] = {
@@ -80,6 +88,7 @@ def render_template_frame(
     audio_state: dict[str, float] | None = None,
     plate_image: Image.Image | None = None,
     font_path: str | None = None,
+    exposure: StageExposure | None = None,
 ) -> np.ndarray:
     """Render one deterministic RGB uint8 (H, W, 3) frame for an allowlisted template."""
     fn = _REGISTRY.get(template_id)
@@ -100,7 +109,11 @@ def render_template_frame(
         or {"rms": 0.4, "onset": 0.3, "beat_pulse": 0.2, "low": 0.4, "mid": 0.4, "high": 0.3}
     )
     if template_id in SMOOTHED_STAGES and not params.get("audio_reactive", {}).get("enabled", True):
-        state = {k: v for k, v in state.items() if k in {"fps", "track_progress"}}
+        state = {
+            k: v
+            for k, v in state.items()
+            if k in {"fps", "track_frame", "track_progress", "center_lyrics"}
+        }
     if template_id == "plate.ken_burns_image":
         rgb = fn(width, height, frame_idx, shot_len, params, state, plate_image=plate_image)
         # plate template applies its own Ken Burns camera motion directly in source coordinates
@@ -111,15 +124,23 @@ def render_template_frame(
         )
     else:
         rgb = fn(width, height, frame_idx, shot_len, params, state)
-        rgb = apply_camera_motion(
-            rgb, params, frame_phase(frame_idx, shot_len), float(state.get("beat_pulse", 0.0))
-        )
+        if template_id not in RHYTHM_STAGES:
+            rgb = apply_camera_motion(
+                rgb, params, frame_phase(frame_idx, shot_len), float(state.get("beat_pulse", 0.0))
+            )
 
     if template_id in SMOOTHED_STAGES or template_id == "plate.ken_burns_image":
         if template_id in SMOOTHED_STAGES and min(width, height) >= 720:
             rgb = np.asarray(Image.fromarray(rgb).filter(ImageFilter.GaussianBlur(0.68)))
-        rgb = stage_light(rgb, params, frame_idx, state.get("fps", 30), template_id)
+        light_frame = (
+            state.get("track_frame", frame_idx) if template_id == "typo.lyric_focus" else frame_idx
+        )
+        rgb = stage_light(rgb, params, light_frame, state.get("fps", 30), template_id)
         rgb = apply_post_effects(rgb, {**params, "grain": 0}, frame_idx)
+        if exposure is not None and (
+            template_id in RHYTHM_STAGES or template_id == "plate.ken_burns_image"
+        ):
+            rgb = exposure.apply(rgb, plate=template_id == "plate.ken_burns_image")
         rgb = opening_card(rgb, params, frame_idx, shot_len, state.get("fps", 30), font_path)
     else:
         rgb = apply_post_effects(rgb, params, frame_idx)
