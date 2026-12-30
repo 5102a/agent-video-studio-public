@@ -153,15 +153,20 @@ def fps_for(protocol):
     return 30 if protocol["protocol_version"] == "MV30-SDR-v1" else 24
 
 
-def _box(rect, inside=True):
+MV_RASTERS = ((1920, 1080), (1080, 1920))
+
+
+def _box(rect, rasters=MV_RASTERS):
     x, y, u, v = rect
     _require(
-        x < u and y < v and (not inside or (0 <= x < u <= 1920 and 0 <= y < v <= 1080)),
+        x < u
+        and y < v
+        and (rasters is None or any(0 <= x < u <= w and 0 <= y < v <= h for w, h in rasters)),
         "invalid rectangle",
     )
 
 
-def validate_mv_eval_bundle(doc):
+def validate_mv_eval_bundle(doc, *, raster=None):
     _validate(doc, BUNDLE)
     p = doc["protocol"]
     duration = p["target_duration_ms"]
@@ -173,9 +178,16 @@ def validate_mv_eval_bundle(doc):
     _require(
         audio["end_sample"] - audio["start_sample"] == 48 * duration, "invalid reference range"
     )
-    _box(doc["active_box"])
+    # Until the video is probed all evidence must fit at least one common raster.
+    rasters = [size for size in MV_RASTERS if raster is None or raster == size]
+
+    def check_box(rect):
+        _box(rect, rasters)
+        rasters[:] = [(w, h) for w, h in rasters if rect[2] <= w and rect[3] <= h]
+
+    check_box(doc["active_box"])
     for rect in doc["ui_regions"]:
-        _box(rect)
+        check_box(rect)
     lines = doc["lyrics"]["lines"]
     for rows in [lines] + [
         doc[k] or []
@@ -197,7 +209,7 @@ def validate_mv_eval_bundle(doc):
                 _require(x["start_ms"] < x["end_ms"] <= duration, "invalid time interval")
             for key in ("box", "target", "actual", "marker_box"):
                 if x.get(key):
-                    _box(x[key])
+                    check_box(x[key])
             for key in ("reference", "histogram"):
                 if key in x:
                     _require(
@@ -213,7 +225,7 @@ def validate_mv_eval_bundle(doc):
         _require(layout["start_frame"] < layout["end_frame"], "layout interval")
         for rect in layout["glyphs"] + [layout["plate"]]:
             if rect:
-                _box(rect, False)
+                _box(rect, None)
     shots = doc["shots"]
     _require(
         [0] + [x["end_ms"] for x in shots] == [x["start_ms"] for x in shots] + [duration],
