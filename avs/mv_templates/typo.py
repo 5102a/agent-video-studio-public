@@ -6,7 +6,7 @@ import math
 from typing import Any
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from ._base import (
     draw_centered_text,
@@ -154,8 +154,8 @@ def render_lyric_focus(
         r = radius * (1 - j * 0.022)
         draw.ellipse(
             disc(r),
-            outline=(164, 131, 100, 102 if j % 5 else 176),
-            width=max(1, round(radius * (0.010 if j % 5 else 0.017))),
+            outline=(164, 131, 100, 110 if j % 5 else 182),
+            width=max(1, round(radius * (0.011 if j % 5 else 0.018))),
         )
     for offset in (0, 180):
         for arc, opacity in ((38, 14), (18, 13), (8, 10)):
@@ -234,7 +234,8 @@ def opening_card(rgb, params, frame_idx, shot_len, fps, font_path):
         card = card.resize(
             (max(1, int(width * scale)), max(1, int(height * scale))), Image.Resampling.LANCZOS
         )
+    card = card.filter(ImageFilter.GaussianBlur(0.56))
     card.putalpha(card.getchannel("A").point(lambda x: round(x * opacity)))
     img = Image.fromarray(rgb)
-    img.paste(card, ((w - card.width) // 2, int(h * 0.41 - card.height / 2)), card)
+    img.paste(card, ((w - card.width) // 2, round(h * 0.10)), card)
     return np.asarray(img)

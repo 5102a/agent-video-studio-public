@@ -371,9 +371,7 @@ class LyricOverlayEngine:
         self.primary_font: ImageFont.FreeTypeFont | ImageFont.ImageFont | None = None
         self.secondary_font: ImageFont.FreeTypeFont | ImageFont.ImageFont | None = None
         self.laid_out: list[_LaidOutLine] = []
-        self._static_cache: dict[
-            tuple[str, bool], tuple[Image.Image, tuple[int, int, int, int]]
-        ] = {}
+        self._static_cache: dict[str, tuple[Image.Image, tuple[int, int, int, int]]] = {}
 
         if self.mode == "none":
             return
@@ -419,7 +417,7 @@ class LyricOverlayEngine:
                 if i + 1 < len(self.laid_out)
                 else self.fps
             )
-            n = max(1, round(self.fps * 0.125))
+            n = max(1, round(self.fps * 0.15))
             self._ramps[item.line_id] = (
                 (max(0, min(n, gap_in // 2)), max(0, min(n, gap_out // 2)))
                 if self.animation == "fade"
@@ -605,7 +603,6 @@ class LyricOverlayEngine:
         self,
         item: _LaidOutLine,
         frame_idx: int,
-        hide_fill: bool = False,
     ) -> tuple[Image.Image, tuple[int, int, int, int]]:
         """Render a tight Pillow RGBA patch for one lyric line at ``frame_idx``."""
         assert self.primary_font is not None and self.secondary_font is not None
@@ -619,7 +616,8 @@ class LyricOverlayEngine:
         karaoke_u = 1.0
         typewriter_u = 1.0
         scale_pop = 1.0
-        fade_frames = max(1, min(round(self.fps * 0.25), dur // 4))
+        seconds = 0.30 if self.animation == "fade" else 0.25
+        fade_frames = max(1, min(round(self.fps * seconds), dur // 4))
         is_steady = False
 
         if self.animation == "none":
@@ -660,7 +658,7 @@ class LyricOverlayEngine:
         elif self.animation == "typewriter":
             typewriter_u = min(1.0, max(0.08, progress * 1.35))
 
-        key = (item.line_id, hide_fill)
+        key = item.line_id
         if is_steady and key in self._static_cache:
             return self._static_cache[key]
 
@@ -680,7 +678,7 @@ class LyricOverlayEngine:
         draw.rounded_rectangle(
             (0, 0, pw - 1, ph - 1),
             radius=max(10, self.font_size_px // 3),
-            fill=(5, 9, 18, 236),
+            fill=(9, 12, 21, 247),
             outline=(47, 55, 70, 245),
         )
 
@@ -688,8 +686,6 @@ class LyricOverlayEngine:
             font = self._font(item.font_size, row.is_translation)
             sw = max(0, self.outline_width - 1) if row.is_translation else self.outline_width
             rgb = self.secondary_rgb if row.is_translation else self.primary_rgb
-            if hide_fill:
-                rgb = self.outline_rgb
             text = row.text
             if self.animation == "typewriter" and not row.is_translation:
                 n_chars = max(1, math.ceil(len(text) * typewriter_u))
@@ -703,12 +699,12 @@ class LyricOverlayEngine:
                     (rx + self.shadow_offset, ry + self.shadow_offset),
                     text,
                     font=font,
-                    fill=(0, 0, 0, shadow_alpha),
+                    fill=(6, 9, 15, shadow_alpha),
                     stroke_width=sw,
-                    stroke_fill=(0, 0, 0, shadow_alpha) if sw > 0 else None,
+                    stroke_fill=(6, 9, 15, shadow_alpha) if sw > 0 else None,
                 )
 
-            if self.animation == "karaoke_fill" and not row.is_translation and not hide_fill:
+            if self.animation == "karaoke_fill" and not row.is_translation:
                 # Base unhighlighted text in secondary color, swept left-to-right by primary color
                 base_layer = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
                 ImageDraw.Draw(base_layer, "RGBA").text(
@@ -744,6 +740,11 @@ class LyricOverlayEngine:
                     stroke_fill=(*self.outline_rgb, main_alpha) if sw > 0 else None,
                 )
 
+        # A narrow optical edge rolls off subpixel stair steps before chroma
+        # subsampling. Keep the card interior still through the whole cue.
+        if item.font_size >= 32:
+            patch = patch.filter(ImageFilter.GaussianBlur(0.56))
+
         if scale_pop != 1.0 and pw > 8 and ph > 8:
             nw = max(2, round(pw * scale_pop))
             nh = max(2, round(ph * scale_pop))
@@ -769,14 +770,8 @@ class LyricOverlayEngine:
             canvas.alpha_composite(patch, dest=(px0, py0))
         return canvas
 
-    def composite_on_rgb(
-        self, rgb: np.ndarray, frame_idx: int, *, hide_fill: bool = False
-    ) -> np.ndarray:
-        """Apply glass and text. For contrast evidence hide only the glyph fill.
-
-        The ordinary clean MV remains fully lyric-free. A contrast background
-        retains the backing card, shadow and dark stroke beneath each glyph.
-        """
+    def composite_on_rgb(self, rgb: np.ndarray, frame_idx: int) -> np.ndarray:
+        """Composite the full lyric card onto a copy of the original clean frame."""
         if self.mode == "none":
             return rgb
         active = self._active_lines(frame_idx)
@@ -784,7 +779,7 @@ class LyricOverlayEngine:
             return rgb
         out = rgb.copy()
         for item in active:
-            patch, (px0, py0, px1, py1) = self._render_line_patch(item, frame_idx, hide_fill)
+            patch, (px0, py0, px1, py1) = self._render_line_patch(item, frame_idx)
             tile = Image.fromarray(out[py0:py1, px0:px1])
             glass = tile.filter(ImageFilter.GaussianBlur(max(1, item.font_size / 14)))
             # Blur only through the rounded silhouette, leaving the corners untouched.

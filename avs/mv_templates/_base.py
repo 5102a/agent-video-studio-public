@@ -214,3 +214,69 @@ def draw_centered_text(
         stroke_fill=stroke_fill if stroke_width > 0 else None,
     )
     return (int(x + bbox[0]), int(y + bbox[1]), int(x + bbox[2]), int(y + bbox[3]))
+
+
+def stage_light(
+    rgb: np.ndarray,
+    params: dict[str, Any],
+    frame_idx: int,
+    fps: float,
+    template_id: str,
+) -> np.ndarray:
+    """Travel soft light through the shadows without modulating bright edges."""
+    h, w = rgb.shape[:2]
+    seed = int(params.get("seed", 0))
+    intensity = float(params.get("motion_intensity", 1))
+    t = frame_idx / fps * float(params.get("speed", 1))
+    x = np.linspace(-1, 1, 240, dtype="f")[None, :]
+    y = np.linspace(-1, 1, 144, dtype="f")[:, None]
+    # Preserve the solid emitters and record label. Shimmer behind fine
+    # lines becomes a moving edge after 4:2:0 subsampling.
+    if template_id == "rhythm.spectrum_bars":
+        phase = 6 * np.abs(x) + 2 * np.sin(4 * y + t)
+        falloff = np.clip((np.abs(y + 0.03) - 0.19) * 6, 0, 1)
+    elif template_id == "typo.lyric_focus":
+        # Reflected light from the turning disc fans over the paper sleeve.
+        phase = 5 * x - 3 * y + 1.7 * np.sin(3 * y + t)
+        radius = np.hypot(x * w, (y + 0.16) * h) / min(w, h)
+        falloff = np.clip((radius - 0.74) * 5, 0, 1)
+        falloff *= np.clip((0.78 - y) * 8, 0, 1)
+    elif template_id == "rhythm.geometric_tunnel":
+        # The hub is lit by its fixed rails, not the moving wall light.
+        phase = -10 * np.hypot(x, y + 0.09)
+        falloff = np.clip((np.hypot(x * w, (y + 0.09) * h) / min(w, h) - 0.38) * 5, 0, 1)
+    else:
+        # Shafts of light through the drifting foreground haze.
+        phase = 7 * x + 4 * y + 1.3 * np.cos(4 * x + t)
+        falloff = 1
+    # Large 31-bit seeds otherwise quantize the float32 phase to a constant.
+    light = 11 * (1 + np.sin(phase + 4.6 * t + seed % 4096)) * min(1, intensity) * falloff
+    shaft = np.asarray(Image.fromarray(light).resize((w, h), Image.Resampling.BILINEAR))
+    # Dust and light shafts belong to the same optional atmosphere.
+    if template_id == "plate.ken_burns_image" and not params.get("density", 0.35):
+        shaft = 0
+    grain = float(params.get("grain", 0.20))
+    if grain:
+        rng = np.random.default_rng((seed * 1000003 + frame_idx * 9176 + 17) & 0xFFFFFFFF)
+        noise = rng.standard_normal((h, w), dtype="f")
+        if isinstance(falloff, np.ndarray):
+            envelope = Image.fromarray(np.broadcast_to(falloff, (144, 240))).resize(
+                (w, h), Image.Resampling.BILINEAR
+            )
+            noise *= np.asarray(envelope)
+        shaft = shaft + np.clip(noise, -2, 2) * (14 * grain)
+    # A soft toe and highlight roll-off protect specular lines and the label.
+    gray = Image.fromarray(rgb).convert("L")
+    light_meter = gray.resize((120, 72), Image.Resampling.BOX)
+    level = np.asarray(light_meter.resize((w, h), Image.Resampling.BILINEAR), dtype="f")
+    weight = np.clip((144 - level) / 64, 0, 1)
+    if template_id != "rhythm.spectrum_bars":
+        # An averaged meter alone misses thin window mullions and sleeve
+        # rules. Roll off per pixel too, before the moving light is added.
+        pixels = np.asarray(gray, dtype="f")
+        weight = np.minimum(weight, np.clip((125 - pixels) / 42, 0, 1))
+    light = weight * shaft
+    out = rgb.astype("f")
+    for channel in range(3):
+        out[..., channel] += light
+    return np.clip(out, 0, 255).astype("uint8")

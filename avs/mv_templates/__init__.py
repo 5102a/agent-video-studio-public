@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from ..contracts import TEMPLATE_ALLOWLIST, TEMPLATE_VERSIONS, ContractError
 from ._base import (
@@ -15,6 +15,7 @@ from ._base import (
     apply_camera_motion,
     apply_post_effects,
     frame_phase,
+    stage_light,
 )
 from .atmos import (
     render_horizon_mist,
@@ -98,11 +99,8 @@ def render_template_frame(
         audio_state
         or {"rms": 0.4, "onset": 0.3, "beat_pulse": 0.2, "low": 0.4, "mid": 0.4, "high": 0.3}
     )
-    if template_id in SMOOTHED_STAGES:
-        if not params.get("audio_reactive", {}).get("enabled", True):
-            state = {"fps": state.get("fps", 30)}
-        if template_id == "typo.lyric_focus":
-            params = {"grain": 0.08, **params}
+    if template_id in SMOOTHED_STAGES and not params.get("audio_reactive", {}).get("enabled", True):
+        state = {"fps": state.get("fps", 30)}
     if template_id == "plate.ken_burns_image":
         rgb = fn(width, height, frame_idx, shot_len, params, state, plate_image=plate_image)
         # plate template applies its own Ken Burns camera motion directly in source coordinates
@@ -117,9 +115,14 @@ def render_template_frame(
             rgb, params, frame_phase(frame_idx, shot_len), float(state.get("beat_pulse", 0.0))
         )
 
-    rgb = apply_post_effects(rgb, params, frame_idx)
     if template_id in SMOOTHED_STAGES or template_id == "plate.ken_burns_image":
+        if template_id in SMOOTHED_STAGES and min(width, height) >= 720:
+            rgb = np.asarray(Image.fromarray(rgb).filter(ImageFilter.GaussianBlur(0.68)))
+        rgb = stage_light(rgb, params, frame_idx, state.get("fps", 30), template_id)
+        rgb = apply_post_effects(rgb, {**params, "grain": 0}, frame_idx)
         rgb = opening_card(rgb, params, frame_idx, shot_len, state.get("fps", 30), font_path)
+    else:
+        rgb = apply_post_effects(rgb, params, frame_idx)
     if rgb.shape != (height, width, 3) or rgb.dtype != np.uint8:
         raise RuntimeError(
             f"template {template_id} returned invalid frame buffer shape={rgb.shape}"

@@ -71,9 +71,9 @@ def render_spectrum_bars(
         wave = math.sin(72 * u - 3 * t) + 0.5 * math.sin(143 * u + 4 * t)
         amp = unit * 0.012 * math.sin(math.pi * u) * (0.48 + 0.52 * react)
         points.append((width * (0.05 + 0.9 * u), cy + wave * amp))
-    draw.line(points, fill=(131, 236, 252, 40), width=max(1, unit // 240))
+    draw.line(points, fill=(131, 236, 252, 26), width=max(1, unit // 240))
     draw.line(
-        (width * 0.05, cy, width * 0.95, cy), fill=(179, 247, 255, 224), width=max(1, unit // 500)
+        (width * 0.05, cy, width * 0.95, cy), fill=(135, 226, 242, 197), width=max(1, unit // 500)
     )
 
     count = int((28 + 32 * density) * min(1, width / (1.55 * unit)))
@@ -104,7 +104,7 @@ def render_spectrum_bars(
             for direction, scale in ((-1, 1), (1, 0.54)):
                 base = cy + direction * unit * 0.021
                 tip = base + direction * length * scale
-                bar(px, base, tip, (*color, 44 if direction < 0 else 35))
+                bar(px, base, tip, (*color, 36 if direction < 0 else 28))
                 bar(
                     px,
                     base,
@@ -113,7 +113,7 @@ def render_spectrum_bars(
                 )
             draw.line(
                 (px - radius, cy - unit * 0.029 - length, px + radius, cy - unit * 0.029 - length),
-                fill=(*color, 46),
+                fill=(*color, 37),
                 width=max(1, unit // 310),
             )
     img.paste(stage, mask=stage)
