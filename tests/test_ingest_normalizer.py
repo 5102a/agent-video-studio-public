@@ -9,7 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
-from avs import ingest_normalizer as ingest, media
+from avs import ingest_normalizer as ingest
+from avs import media
 from avs.contracts import ContractError, hybrid_plan_stamp
 from avs.hybrid_render import _finish_encoder, _start_mp4_encoder, _verify_encoded_video
 
@@ -106,7 +107,13 @@ class IngestTests(unittest.TestCase):
             ("hold_last", 1, 6, [3, 4, 5, 5, 5, 5]),
         ]:
             with self.subTest(policy=policy, speed=speed, end=end):
-                shot = dict(shot_id="s", in_frame=3, out_frame=end, speed=speed, loop_policy=policy)
+                shot = {
+                    "shot_id": "s",
+                    "in_frame": 3,
+                    "out_frame": end,
+                    "speed": speed,
+                    "loop_policy": policy,
+                }
                 indices = ingest.frame_indices(shot, 24, len(expected))
                 self.assertEqual(indices, expected)
                 actual = self.read(indices)

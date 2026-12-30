@@ -35,7 +35,7 @@ def _write_synthetic_track(
 
     Returns exact ground-truth beat times in milliseconds.
     """
-    n_samples = int(round(duration_s * sample_rate))
+    n_samples = round(duration_s * sample_rate)
     beat_period = 60.0 / bpm
     beat_times_s = []
     t = 0.0
@@ -63,7 +63,7 @@ def _write_synthetic_track(
 
     # Sharp percussive attacks on every beat (stronger on downbeats)
     for b_idx, bt in enumerate(beat_times_s):
-        start_i = int(round(bt * sample_rate))
+        start_i = round(bt * sample_rate)
         attack_len = int(0.06 * sample_rate)
         is_down = (b_idx % 4) == 0
         gain = 0.72 if is_down else 0.52
@@ -81,7 +81,7 @@ def _write_synthetic_track(
     path.parent.mkdir(parents=True, exist_ok=True)
     pcm = bytearray()
     for sample in buf:
-        val = max(-32767, min(32767, int(round(max(-0.95, min(0.95, sample)) * 32767))))
+        val = max(-32767, min(32767, round(max(-0.95, min(0.95, sample)) * 32767)))
         frame_bytes = struct.pack("<h", val) * channels
         pcm.extend(frame_bytes)
     with wave.open(str(path), "wb") as wav:
@@ -89,7 +89,7 @@ def _write_synthetic_track(
         wav.setsampwidth(2)
         wav.setframerate(sample_rate)
         wav.writeframes(bytes(pcm))
-    return [int(round(bt * 1000.0)) for bt in beat_times_s]
+    return [round(bt * 1000.0) for bt in beat_times_s]
 
 
 class MusicAnalyzeTests(unittest.TestCase):

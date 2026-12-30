@@ -145,9 +145,11 @@ class NarrationTests(unittest.TestCase):
                              ("sapi", "Hi!", "LOCAL_VOICE_NAME", 0))
         self.assertNotEqual(first["key"], second["key"])
         self.doc["roles"]["b"] = {"provider": "winrt", "voice": "LOCAL_VOICE_ID"}
-        with patch.dict(os.environ, {"AVS_WINRT_VOICE_ID": ""}):
-            with self.assertRaisesRegex(ValueError, "AVS_WINRT_VOICE_ID"):
-                self.build("unknown")
+        with (
+            patch.dict(os.environ, {"AVS_WINRT_VOICE_ID": ""}),
+            self.assertRaisesRegex(ValueError, "AVS_WINRT_VOICE_ID"),
+        ):
+            self.build("unknown")
 
     @unittest.skipUnless(sys.platform == "win32", "WinRT bridge requires Windows")
     @patch("avs.narrate.launch")
