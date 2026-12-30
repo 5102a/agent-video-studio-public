@@ -32,7 +32,10 @@ from .rhythm import (
     render_spectrum_bars,
     render_synthwave_grid,
 )
-from .typo import render_kinetic_title, render_lyric_focus
+from .typo import opening_card, render_kinetic_title, render_lyric_focus
+
+SMOOTHED_STAGES = frozenset({"rhythm.spectrum_bars", "rhythm.geometric_tunnel", "typo.lyric_focus"})
+
 
 _REGISTRY: dict[str, Callable[..., np.ndarray]] = {
     "atmos.starfield_drift": render_starfield_drift,
@@ -91,20 +94,36 @@ def render_template_frame(
     if type(shot_len) is not int or shot_len < 1:
         raise ContractError("shot_len must be a positive integer", code="invalid_shot_len")
 
-    state = dict(audio_state or {"rms": 0.4, "onset": 0.3, "beat_pulse": 0.2, "low": 0.4, "mid": 0.4, "high": 0.3})
+    state = dict(
+        audio_state
+        or {"rms": 0.4, "onset": 0.3, "beat_pulse": 0.2, "low": 0.4, "mid": 0.4, "high": 0.3}
+    )
+    if template_id in SMOOTHED_STAGES:
+        if not params.get("audio_reactive", {}).get("enabled", True):
+            state = {"fps": state.get("fps", 30)}
+        if template_id == "typo.lyric_focus":
+            params = {"grain": 0.08, **params}
     if template_id == "plate.ken_burns_image":
         rgb = fn(width, height, frame_idx, shot_len, params, state, plate_image=plate_image)
         # plate template applies its own Ken Burns camera motion directly in source coordinates
     elif template_id in ("typo.kinetic_title", "typo.lyric_focus"):
         rgb = fn(width, height, frame_idx, shot_len, params, state, font_path=font_path)
-        rgb = apply_camera_motion(rgb, params, frame_phase(frame_idx, shot_len), float(state.get("beat_pulse", 0.0)))
+        rgb = apply_camera_motion(
+            rgb, params, frame_phase(frame_idx, shot_len), float(state.get("beat_pulse", 0.0))
+        )
     else:
         rgb = fn(width, height, frame_idx, shot_len, params, state)
-        rgb = apply_camera_motion(rgb, params, frame_phase(frame_idx, shot_len), float(state.get("beat_pulse", 0.0)))
+        rgb = apply_camera_motion(
+            rgb, params, frame_phase(frame_idx, shot_len), float(state.get("beat_pulse", 0.0))
+        )
 
     rgb = apply_post_effects(rgb, params, frame_idx)
+    if template_id in SMOOTHED_STAGES or template_id == "plate.ken_burns_image":
+        rgb = opening_card(rgb, params, frame_idx, shot_len, state.get("fps", 30), font_path)
     if rgb.shape != (height, width, 3) or rgb.dtype != np.uint8:
-        raise RuntimeError(f"template {template_id} returned invalid frame buffer shape={rgb.shape}")
+        raise RuntimeError(
+            f"template {template_id} returned invalid frame buffer shape={rgb.shape}"
+        )
     return rgb
 
 

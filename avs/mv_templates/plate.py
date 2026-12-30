@@ -6,9 +6,9 @@ import math
 from typing import Any
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
-from ._base import ensure_nonblack_bg, frame_phase, parse_palette, reactive_value, smoothstep
+from ._base import ensure_nonblack_bg, frame_phase, parse_palette, smoothstep
 
 
 def render_ken_burns_image(
@@ -25,22 +25,18 @@ def render_ken_burns_image(
     cols = parse_palette(params)
     phase = frame_phase(frame_idx, shot_len)
     eased = smoothstep(phase)
-    react = reactive_value(params, audio_state)
-    beat = float(audio_state.get("beat_pulse", 0.0))
-
     if plate_image is None:
         # Synthetic deterministic placeholder card if invoked in isolation without disk plate
         c0 = ensure_nonblack_bg(cols[0], 36)
         c1 = cols[2]
         yy = np.linspace(0.0, 1.0, 270, dtype=np.float32)[:, None, None]
         xx = np.linspace(0.0, 1.0, 480, dtype=np.float32)[None, :, None]
-        pat = (
-            np.array(c0, dtype=np.float32) * (1.0 - yy)
-            + np.array(c1, dtype=np.float32) * (yy * 0.6 + xx * 0.4)
+        pat = np.array(c0, dtype=np.float32) * (1.0 - yy) + np.array(c1, dtype=np.float32) * (
+            yy * 0.6 + xx * 0.4
         )
         plate = Image.fromarray(np.clip(pat, 0, 255).astype(np.uint8), mode="RGB")
     else:
-        plate = plate_image.convert("RGB")
+        plate = plate_image if plate_image.mode == "RGB" else plate_image.convert("RGB")
 
     pw, ph = plate.size
     # Compute cover-fit crop region inside source image, then zoom/pan smoothly
@@ -56,31 +52,55 @@ def render_ken_burns_image(
     cam = params.get("camera") if isinstance(params.get("camera"), dict) else {}
     motion = str(cam.get("motion", "push_in"))
     amount = float(cam.get("amount", 0.14))
-    amt = min(0.45, max(0.04, amount)) if motion != "static" else 0.08
-
-    if motion == "pull_out":
-        zoom = 1.0 + amt * (1.0 - eased) + 0.015 * beat
-        dx, dy = 0.0, 0.0
-    elif motion == "pan_left":
-        zoom = 1.0 + amt + 0.01 * react
-        dx, dy = (0.5 - eased) * amt * 0.8, 0.0
-    elif motion == "pan_right":
-        zoom = 1.0 + amt + 0.01 * react
-        dx, dy = (eased - 0.5) * amt * 0.8, 0.0
+    intensity = float(params.get("motion_intensity", 1))
+    amt = min(0.5, amount * intensity)
+    # Keep a little velocity through the endpoints of long, slow shots.
+    u = 0.55 * phase + 0.45 * eased
+    x, y = 0.5, 0.5
+    if motion in ("pull_out", "zoom_out"):
+        zoom = 1 + amt * (1 - u)
+    elif motion in ("pan_left", "pan_right"):
+        zoom = 1 + amt
+        x = 1 - u if motion == "pan_left" else u
     elif motion == "drift":
-        zoom = 1.0 + amt * 0.8 + 0.015 * beat
-        dx = math.sin(phase * math.pi) * amt * 0.4
-        dy = math.cos(phase * math.pi) * amt * 0.25
-    else:  # push_in or static fallback with gentle Ken Burns drift
-        zoom = 1.0 + amt * eased + 0.015 * beat
-        dx, dy = 0.0, 0.0
+        zoom = 1 + amt
+        x = 0.5 + 0.4 * math.sin(math.pi * u)
+        y = 0.5 + 0.4 * math.cos(math.pi * u)
+    elif motion == "static":
+        zoom = 1
+    else:  # push_in (zoom_in)
+        zoom = 1 + amt * u
 
-    crop_w = max(2.0, base_w / zoom)
-    crop_h = max(2.0, base_h / zoom)
-    cx = pw * 0.5 + dx * base_w
-    cy = ph * 0.5 + dy * base_h
-    x0 = max(0.0, min(pw - crop_w, cx - crop_w * 0.5))
-    y0 = max(0.0, min(ph - crop_h, cy - crop_h * 0.5))
-    cropped = plate.crop((x0, y0, x0 + crop_w, y0 + crop_h))
-    resized = cropped.resize((width, height), Image.Resampling.BILINEAR)
-    return np.asarray(resized, dtype=np.uint8)
+    crop_w, crop_h = min(pw, base_w / zoom), min(ph, base_h / zoom)
+    x0 = (pw - crop_w) * x
+    y0 = (ph - crop_h) * y
+    # crop() rounds source coordinates to integers. Keep fractional bounds
+    # throughout the separable bicubic reconstruction, including downsampling.
+    img = plate.resize(
+        (width, height),
+        Image.Resampling.BICUBIC,
+        box=(x0, y0, min(pw, x0 + crop_w), min(ph, y0 + crop_h)),
+    )
+    density = float(params.get("density", 0))
+    if density > 0:
+        draw = ImageDraw.Draw(img, "RGBA")
+        rng = np.random.default_rng(int(params.get("seed", 0)))
+        t = frame_idx / audio_state.get("fps", 30) * intensity * float(params.get("speed", 1))
+        unit = min(width, height)
+        for i, (a, b, depth) in enumerate(rng.random((round(320 * density), 3))):
+            if i < 128:
+                px = ((a + 0.016 * math.sin(t * 0.61 + i)) % 1) * width
+                py = ((b - t * (0.015 + depth * 0.035)) % 1) * height
+                r = unit * (0.001 + 0.003 * depth)
+                draw.ellipse(
+                    (px - r, py - r, px + r, py + r), fill=(255, 220, 155, round(14 + 22 * depth))
+                )
+            else:
+                px = (a - t * 0.11) % 1 * width
+                py = (b + t * (0.38 + depth * 0.25)) % 1 * height
+                draw.line(
+                    (px, py, px - unit * 0.004, py + unit * 0.026),
+                    fill=(194, 217, 241, 23),
+                    width=max(1, unit // 800),
+                )
+    return np.asarray(img)

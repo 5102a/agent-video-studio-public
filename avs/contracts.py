@@ -91,24 +91,24 @@ DEFAULT_LYRICS_OVERLAY: dict[str, Any] = {
     "mode": "overlay_layer",
     "font_family": "PingFang SC",
     "font_asset_id": None,
-    "font_size_px": 44,
+    "font_size_px": 68,
     "safe_margin_ratio": {"horizontal": 0.08, "vertical": 0.08},
     "position": "bottom_center",
     "colors": {
         "primary_hex": "#FFFFFF",
-        "secondary_hex": "#D2E4FF",
-        "outline_hex": "#0B1020",
+        "secondary_hex": "#EDF3FF",
+        "outline_hex": "#040813",
         "outline_width_px": 3.0,
         "shadow_opacity": 0.65,
     },
     "animation": "fade",
     "bilingual_layout": "stacked_below",
-    "translation_scale": 0.72,
+    "translation_scale": 0.62,
 }
 
 
 def effective_lyrics_overlay(job: dict[str, Any]) -> dict[str, Any]:
-    """Return job's ``lyrics_overlay`` or the frozen default ``overlay_layer`` config."""
+    """Return job's ``lyrics_overlay`` or the default ``overlay_layer`` config."""
     lo = job.get("lyrics_overlay")
     if isinstance(lo, dict):
         return lo

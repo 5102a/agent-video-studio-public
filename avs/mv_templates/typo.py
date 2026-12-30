@@ -114,54 +114,127 @@ def render_lyric_focus(
     *,
     font_path: str | None = None,
 ) -> np.ndarray:
-    cols = parse_palette(params)
-    c0 = ensure_nonblack_bg(cols[0], 28)
-    c1 = ensure_nonblack_bg(cols[1], 44)
-    c2 = cols[2]
-    speed = float(params.get("speed", 1.0))
-    react = reactive_value(params, audio_state)
-    beat = float(audio_state.get("beat_pulse", 0.0))
-    t = frame_idx * 0.042 * max(0.3, speed)
-
-    sw, sh = (320, 180) if width >= height else (180, 320)
-    yy = np.linspace(-1.0, 1.0, sh, dtype=np.float32)[:, None]
-    xx = np.linspace(-1.0, 1.0, sw, dtype=np.float32)[None, :]
-    # Soft calm breathing halo crafted for crisp lyric overlay readability
-    rad2 = (xx * 0.85) ** 2 + ((yy - 0.1 * math.sin(t * 0.6)) * 1.1) ** 2
-    halo = np.exp(-rad2 / (0.55 + 0.18 * react))
-    field = (
-        np.array(c0, dtype=np.float32)[None, None, :] * (1.0 - halo[:, :, None] * 0.65)
-        + np.array(c1, dtype=np.float32)[None, None, :] * (halo[:, :, None] * 0.65)
-    )
-    img = Image.fromarray(resize_rgb_array(np.clip(field, 0, 255).astype(np.uint8), width, height), mode="RGB")
+    unit = min(width, height)
+    cx, cy = width / 2, height * 0.42
+    phase = frame_phase(frame_idx, shot_len)
+    t = frame_idx / audio_state.get("fps", 30) * float(params.get("speed", 1))
+    drive = min(1, reactive_value(params, audio_state))
+    accent = lerp_rgb((255, 173, 102), parse_palette(params)[2], 0.1)
+    x, y = np.meshgrid(np.linspace(-1, 1, 256), np.linspace(-1, 1, 160))
+    glow = np.exp(-1.6 * ((x + 0.22 * math.cos(t)) ** 2 + (y + 0.2) ** 2))
+    field = np.array([28, 18, 24]) + glow[..., None] * (89, 41, 20)
+    img = Image.fromarray(field.astype("uint8")).resize((width, height))
     draw = ImageDraw.Draw(img, "RGBA")
+    radius = min(unit * 0.33, height * 0.248)
 
-    # Smooth audio-reactive horizontal sine ribbon across mid-frame
-    n_pts = 96
-    wave_y = height * 0.44
-    amp = min(width, height) * (0.035 + 0.045 * react + 0.025 * beat)
-    for layer, (freq, mult, alpha) in enumerate(((2.2, 1.0, 210), (3.4, 0.55, 120))):
-        pts = []
-        for i in range(n_pts):
-            u = i / float(n_pts - 1)
-            env = math.sin(u * math.pi) ** 1.4
-            px = width * (0.08 + 0.84 * u)
-            py = wave_y + env * amp * mult * math.sin(u * math.tau * freq + t * (2.0 + layer) + layer)
-            pts.append((px, py))
-        col = lerp_rgb(c1, c2, 0.5 + 0.5 * layer)
-        draw.line(pts, fill=(*col, alpha), width=4 - layer)
+    def disc(r):
+        return (cx - r, cy - r, cx + r, cy + r)
 
-    # Optional minimalist header tag if title_text provided
-    title = params.get("title_text")
-    if isinstance(title, str) and title.strip():
-        min_dim = min(width, height)
-        tag_font = load_pil_font(font_path, max(18, int(min_dim * 0.032)))
-        draw_centered_text(
-            draw,
-            (width * 0.5, height * 0.22),
-            title.strip(),
-            tag_font,
-            fill=(*lerp_rgb(c2, (255, 255, 255), 0.5), 210),
+    # Record sleeve, outer dial and index marks.
+    inset = unit * 0.062
+    draw.rectangle(
+        (inset, inset, width - inset, height - inset),
+        outline=(*accent, 117),
+        width=max(1, unit // 640),
+    )
+    for k in range(96):
+        angle = k * math.tau / 96
+        u, v = math.cos(angle), math.sin(angle)
+        r = radius * 1.12
+        tip = radius * (1.19 if k % 8 == 0 else 1.145)
+        draw.line(
+            (cx + r * u, cy + r * v, cx + tip * u, cy + tip * v),
+            fill=(*accent, 184),
+            width=max(1, unit // 480),
         )
+    breath = 1.03 + 0.035 * drive + 0.016 * math.sin(2 * t)
+    draw.ellipse(disc(radius * breath), outline=(*accent, 52), width=max(1, unit // 280))
+    draw.ellipse(disc(radius), fill=(22, 17, 24), outline=(*accent, 156), width=max(1, unit // 400))
+    for j in range(1, 30):
+        r = radius * (1 - j * 0.022)
+        draw.ellipse(
+            disc(r),
+            outline=(164, 131, 100, 102 if j % 5 else 176),
+            width=max(1, round(radius * (0.010 if j % 5 else 0.017))),
+        )
+    for offset in (0, 180):
+        for arc, opacity in ((38, 14), (18, 13), (8, 10)):
+            angle = 21 * t + offset
+            draw.pieslice(
+                disc(radius * 0.99), angle - arc, angle + arc, fill=(255, 207, 151, opacity)
+            )
+    draw.ellipse(
+        disc(radius * 0.338), fill=(183, 81, 49), outline=accent, width=max(1, unit // 360)
+    )
+    draw.ellipse(disc(radius * 0.27), outline=(255, 211, 160), width=max(1, unit // 450))
+    draw.ellipse(disc(radius * 0.12), fill=(255, 213, 174))
+    draw.ellipse(disc(radius * 0.041), fill=(18, 16, 23))
+    y = height - inset * 1.5
+    length = width - 4 * inset
+    draw.line((2 * inset, y, width - 2 * inset, y), fill=(*accent, 74), width=max(1, unit // 640))
+    draw.line((2 * inset, y, 2 * inset + phase * length, y), fill=accent, width=max(1, unit // 360))
+    return np.asarray(img)
 
-    return np.asarray(img, dtype=np.uint8)
+
+def opening_card(rgb, params, frame_idx, shot_len, fps, font_path):
+    """Render the opening lockup in screen space, independent of camera and grain."""
+    lines = [
+        s.strip()
+        for s in (params.get("title_text"), params.get("subtitle_text"))
+        if s and s.strip()
+    ]
+    length = min(shot_len, round(3.4 * fps))
+    if not lines or frame_idx >= length:
+        return rgb
+    h, w = rgb.shape[:2]
+    unit = min(w, h)
+    fade = max(1, min(round(fps * 0.48), length // 3))
+    opacity = smoothstep(min(frame_idx + 1, length - frame_idx) / fade)
+    margin = max(2, int(unit * 0.044))
+    gap = max(1, int(unit * 0.025))
+    rows = []
+    for i, text in enumerate(lines):
+        size = round(unit * (0.038 if i else 0.085))
+        font = load_pil_font(font_path, size)
+        stroke = max(1, size // 26)
+        box = font.getbbox(text, stroke_width=stroke)
+        layer = Image.new("RGBA", (box[2] - box[0], box[3] - box[1]))
+        ImageDraw.Draw(layer).text(
+            (-box[0], -box[1]),
+            text,
+            font=font,
+            fill=(235, 241, 252) if i else "white",
+            stroke_width=stroke,
+            stroke_fill=(4, 7, 17),
+        )
+        rows.append(layer)
+    width = max(row.width for row in rows) + 2 * margin
+    height = sum(row.height for row in rows) + gap * (len(rows) - 1) + 2 * margin
+    card = Image.new("RGBA", (width, height))
+    draw = ImageDraw.Draw(card)
+    draw.rounded_rectangle(
+        (0, 0, width - 1, height - 1),
+        radius=margin // 2,
+        fill=(6, 10, 21, 235),
+        outline=(66, 74, 86, 243),
+        width=max(1, unit // 800),
+    )
+    left = width // 2 - margin
+    draw.line(
+        (left, margin // 2, width - left, margin // 2),
+        fill=(215, 227, 246),
+        width=max(1, unit // 480),
+    )
+    top = margin
+    for row in rows:
+        card.alpha_composite(row, ((width - row.width) // 2, top))
+        top += row.height + gap
+    scale = min(1, w * 0.8 / width, h * 0.28 / height, math.sqrt(0.15 * w * h / (width * height)))
+    if scale < 1:
+        card = card.resize(
+            (max(1, int(width * scale)), max(1, int(height * scale))), Image.Resampling.LANCZOS
+        )
+    card.putalpha(card.getchannel("A").point(lambda x: round(x * opacity)))
+    img = Image.fromarray(rgb)
+    img.paste(card, ((w - card.width) // 2, int(h * 0.41 - card.height / 2)), card)
+    return np.asarray(img)

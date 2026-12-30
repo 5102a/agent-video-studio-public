@@ -42,7 +42,7 @@ from .contracts import (
 )
 from .lyrics_overlay import LyricOverlayEngine, require_lyrics_backend, resolve_font_spec
 from .mv_qa import build_render_receipt, empty_qa_block, run_mv_qa
-from .mv_templates import render_template_frame
+from .mv_templates import SMOOTHED_STAGES, render_template_frame
 from .mv_templates._base import smoothstep
 from .receipt import utc_now_iso
 
@@ -160,7 +160,9 @@ def _resolve_shots(
     return resolved
 
 
-def _build_audio_states(timeline: dict[str, Any]) -> list[dict[str, float]]:
+def _build_audio_states(
+    timeline: dict[str, Any], shots: list[dict[str, Any]] | None = None
+) -> list[dict[str, float]]:
     """Precompute per-frame audio features (rms, onset, beat_pulse, low/mid/high)."""
     fps = int(timeline["timing"]["fps"])
     total_frames = int(timeline["timing"]["total_frames"])
@@ -193,6 +195,25 @@ def _build_audio_states(timeline: dict[str, Any]) -> list[dict[str, float]]:
                 "high": float(bands["high"][min(idx, len(bands["high"]) - 1)]),
             }
         )
+    # Evaluate the EMA at a fixed time constant across both delivery rates.
+    # Pre-integration keeps a random seek independent of render order.
+    decay = [0.8 ** (30 / fps)] * total_frames
+    for item in shots or ():
+        shot = item["shot"]
+        smoothing = 0.0
+        if shot.get("template_id") in SMOOTHED_STAGES:
+            smoothing = float(shot["params"].get("audio_reactive", {}).get("smoothing", 0.8))
+        start, end = item["start_frame"], item["end_frame"]
+        decay[start:end] = [smoothing ** (30 / fps)] * (end - start)
+    travel = 0.0
+    previous = states[0]
+    for state, factor in zip(states, decay, strict=True):
+        for key, value in state.items():
+            state[key] = previous[key] * factor + value * (1 - factor)
+        state["fps"] = fps
+        state["travel"] = travel
+        travel += (0.72 + 0.4 * state["rms"] + 0.55 * state["beat_pulse"]) / fps
+        previous = state
     return states
 
 
@@ -894,7 +915,7 @@ def hybrid_render(
                     )
 
         # Precompute per-frame audio features & plan stamp
-        audio_states = _build_audio_states(timeline)
+        audio_states = _build_audio_states(timeline, resolved_shots)
         final_stamp = hybrid_plan_stamp("final_mv", input_digests)
         clean_stamp = hybrid_plan_stamp("clean_mv", input_digests)
 

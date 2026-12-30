@@ -63,6 +63,14 @@ python -B -m avs hybrid-render --workspace WORKSPACE --job jobs/mv.json --receip
 - 两路视频共用静态叠层及转场，只有正片叠加动态歌词。交付前检查每个 MP4 的 `comment` 与回执中对应角色的 `plan_stamp`，并核对文件 SHA-256。`avs.contracts.hybrid_plan_stamp(role, input_digests)` 可从实测输入摘要重算角色戳。旧版共用同一戳的正净版需重新渲染才能获得可验证的新文件。
 - 退出码 0 表示通过技术质检，2 表示需按 `qa.rework_shots` 复查，1 表示输入或执行失败。若工作区根目录或回执路径不安全，则不写回执。
 
+### 动态字幕和模板
+
+默认 `overlay_layer` 使用 68 px 主字、62% 译文、深描边和局部磨砂底板。长行自动折行并缩小，仍无法容纳的内容见 `qa.lyric_safe_margin`。淡入淡出各利用相邻空档最多约 125 ms。密集排词、不可断的长词和自定义字色需要复核。
+
+- `rhythm.spectrum_bars` 由低中高频分区驱动，`rhythm.geometric_tunnel` 将能量和拍点累积为推进距离，`typo.lyric_focus` 用唱片刻度和进度线衬托歌词。三者使用 `audio_reactive.smoothing` 控制指数平滑，默认在 30 fps 保留前一帧的 80%，24 fps 按时间换算。
+- `plate.ken_burns_image` 对原图的浮点取景框直接做双三次重采样。作业枚举 `push_in`、`pull_out`、`pan_left`、`pan_right` 分别表示推近、拉远、左摇、右摇。通过 `camera.amount` 和 `motion_intensity` 控制幅度。浮尘随 `density` 增加，超过 0.4 叠加斜雨，默认不加粒子。可独立调 `grain` 和 `vignette`。
+- 四种模板都能用 `params.title_text` 和 `subtitle_text` 在镜头开始展示最长 3.4 秒的片名卡。请给标题和同位置的歌词留出不同的时间窗。高对比原图、快速运动和压缩伪影均可能引起闪烁，交付前对编码后的实际版本运行评测。
+
 ## 离线 MV 评测
 
 使用独立的 [MV 评测协议](mv-eval.md) 检查已编码的成片。评测读取冻结的制作证据、母带和同时间轴背景。命令会写入一个全新回执，保留失败事件、时间码和缺测原因。
