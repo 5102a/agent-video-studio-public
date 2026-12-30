@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Local, layered CI runner for Agent Video Studio (stdlib only, no network)."""
 
 from __future__ import annotations

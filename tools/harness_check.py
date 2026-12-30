@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Read-only drift checks between AVS source contracts and declared docs/skills."""
 
 from __future__ import annotations

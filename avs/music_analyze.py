@@ -14,7 +14,6 @@ import json
 import math
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import wave
@@ -175,7 +174,7 @@ def _measure_loudness(wav_path: Path) -> dict[str, Any]:
             "lra_lu": None if lra is None else round(lra, 3),
             "method": "ffmpeg_ebur128",
         }
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except Exception:  # noqa: BLE001 - meter failure uses the PCM fallback
         # Pure PCM peak fallback
         with wave.open(str(wav_path), "rb") as wav:
             raw = wav.readframes(wav.getnframes())

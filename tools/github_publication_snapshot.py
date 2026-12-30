@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Read-only snapshot of GitHub repository settings before/after publication.
 
 Default mode is an offline dry-run listing the GET endpoints. --execute calls

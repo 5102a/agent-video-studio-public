@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Fail-closed gate over detect-secrets JSON using a reviewed allowlist.
 
 The allowlist stores only detect-secrets' SHA-1 hashed_secret values (never

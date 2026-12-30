@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Dry-run or apply planned main-branch protection through the GitHub API.
 
 Default mode is a network-free dry-run. Applying requires both --apply and

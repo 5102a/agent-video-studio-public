@@ -16,7 +16,7 @@ import tempfile
 import time
 import wave
 from collections import Counter
-from contextlib import ExitStack, closing, nullcontext
+from contextlib import closing, nullcontext
 from fractions import Fraction
 from itertools import repeat
 from pathlib import Path
@@ -354,18 +354,15 @@ def _start_mp4_encoder(
         "+faststart",
         str(output_path),
     ]
-    with ExitStack() as cleanup:
-        stderr_file = cleanup.enter_context(tempfile.TemporaryFile())
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=stderr_file,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        # Transfer ownership to _finish_encoder only after a successful spawn.
-        cleanup.pop_all()
-        return proc, stderr_file
+    stderr_file = tempfile.TemporaryFile()  # noqa: SIM115 - owned by _finish_encoder
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=stderr_file,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    return proc, stderr_file
 
 
 def _finish_encoder(proc: subprocess.Popen[bytes], stderr_file: Any, label: str) -> None:

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import math
 import platform
 import re
@@ -107,8 +106,8 @@ def probe_media(mp4_path: Path, *, compute_pcm_sha256: bool = True) -> dict[str,
                 dbtp = 20.0 * math.log10(pk)
                 if math.isfinite(dbtp):
                     true_peak_dbtp = max(-96.0, min(6.0, round(dbtp, 3)))
-        except (OSError, ValueError, subprocess.SubprocessError):
-            integrated_lufs = true_peak_dbtp = None
+        except Exception:  # noqa: BLE001, S110 - retain any available optional measurements
+            pass
 
         if compute_pcm_sha256:
             try:
@@ -135,7 +134,7 @@ def probe_media(mp4_path: Path, *, compute_pcm_sha256: bool = True) -> dict[str,
                     "-",
                 )
                 pcm_sha256 = hashlib.sha256(pcm_bytes).hexdigest()
-            except (OSError, ValueError, subprocess.SubprocessError):
+            except Exception:  # noqa: BLE001 - optional digest
                 pcm_sha256 = None
 
     def _opt_str(val: Any) -> str | None:
@@ -457,8 +456,8 @@ def _scan_silence_gaps(
             e_ms = max(s_ms + 1, duration_ms)
             if e_ms - s_ms >= max_sil_ms:
                 ranges_ms.append([s_ms, e_ms])
-    except (OSError, ValueError, subprocess.SubprocessError):
-        logging.getLogger(__name__).debug("Silence scan unavailable", exc_info=True)
+    except Exception:  # noqa: BLE001, S110 - retain ranges found before probe failure
+        pass
 
     max_found = max((r[1] - r[0] for r in ranges_ms), default=0)
     return {
