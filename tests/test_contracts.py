@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import json
 import os
 import tempfile
 import unittest
@@ -409,9 +408,8 @@ def _collect_property_keys(node: object, found: list[str], path: str = "$") -> N
 
 def _check_all_objects_closed(node: object, violations: list[str], path: str = "$") -> None:
     if isinstance(node, dict):
-        if node.get("type") == "object":
-            if node.get("additionalProperties") is not False:
-                violations.append(path)
+        if node.get("type") == "object" and node.get("additionalProperties") is not False:
+            violations.append(path)
         for key, value in node.items():
             _check_all_objects_closed(value, violations, f"{path}.{key}")
     elif isinstance(node, list):

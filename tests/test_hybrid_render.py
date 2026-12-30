@@ -57,13 +57,13 @@ def _run_avs(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess
 
 def _write_120bpm_wav(path: Path, duration_s: float = 3.0, *, sample_rate: int = 48000, freq_hz: float = 220.0) -> None:
     sr = sample_rate
-    n = int(round(duration_s * sr))
+    n = round(duration_s * sr)
     buf = [0.0] * n
     for i in range(n):
         ts = i / sr
         buf[i] += 0.16 * (0.6 * math.sin(2.0 * math.pi * freq_hz * ts) + 0.4 * math.sin(2.0 * math.pi * 330.0 * ts))
     for k in range(int(duration_s * 2)):
-        start = int(round(k * 0.5 * sr))
+        start = round(k * 0.5 * sr)
         for j in range(int(0.05 * sr)):
             if start + j >= n:
                 break
@@ -72,7 +72,7 @@ def _write_120bpm_wav(path: Path, duration_s: float = 3.0, *, sample_rate: int =
     path.parent.mkdir(parents=True, exist_ok=True)
     pcm = bytearray()
     for s in buf:
-        v = max(-32767, min(32767, int(round(max(-0.95, min(0.95, s)) * 32767))))
+        v = max(-32767, min(32767, round(max(-0.95, min(0.95, s)) * 32767)))
         pcm.extend(struct.pack("<hh", v, v))
     with wave.open(str(path), "wb") as wav:
         wav.setnchannels(2)
@@ -276,6 +276,13 @@ class HybridRenderCliTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, f"stderr={proc.stderr}\nstdout={proc.stdout}")
         receipt = json.loads((self.ws / "outputs" / "receipt_ok.json").read_text(encoding="utf-8"))
+        sidecar = self.ws / "outputs" / "lyrics_layouts.v1.json"
+        layout = json.loads(sidecar.read_text(encoding="utf-8"))
+        self.assertEqual(layout["schema_version"], "avs.lyrics_layouts.v1")
+        self.assertEqual((layout["width"], layout["height"], layout["fps"]), (1920, 1080, 24))
+        self.assertEqual([x["line_id"] for x in layout["lines"]], ["lyr_001", "lyr_002"])
+        self.assertTrue(all(row["glyphs"] for row in layout["lines"]))
+        self.assertFalse((self.ws / sidecar.name).exists())
         self.assertTrue(validate_render_artifact_receipt(receipt)["ok"])
         if Draft202012Validator is not None:
             schema = load_schema(RENDER_ARTIFACT_RECEIPT_SCHEMA_VERSION)
@@ -380,8 +387,14 @@ class HybridRenderCliTests(unittest.TestCase):
                         "relpath": self.tl_path.relative_to(self.ws).as_posix(),
                         "sha256": sha256_file(self.tl_path),
                     }
-                    job["assets"].append(dict(asset_id="noise", kind="video",
-                                              relpath="inputs/noise.mp4", sha256=sha256_file(noisy)))
+                    job["assets"].append(
+                        {
+                            "asset_id": "noise",
+                            "kind": "video",
+                            "relpath": "inputs/noise.mp4",
+                            "sha256": sha256_file(noisy),
+                        }
+                    )
                     spec = job["output_spec"]
                     spec.update(fps=fps, preview_thumbnail_relpath=f"{name}.png",
                                 preview_sheet_relpath=f"{name}.webp")
@@ -389,9 +402,17 @@ class HybridRenderCliTests(unittest.TestCase):
                     self.assertEqual(rec["qa"]["rework_shots"], [])
                     self.assertTrue(rec["qa"]["lyric_safe_margin"]["checked"])
                     self.assertIn("video: source audio ignored, master only", rec["qa"]["unchecked"])
-                    used = [] if mode == "ai_video" else [
-                        dict(template_id="atmos.starfield_drift", template_version="1.0.0", shot_count=1)
-                    ]
+                    used = (
+                        []
+                        if mode == "ai_video"
+                        else [
+                            {
+                                "template_id": "atmos.starfield_drift",
+                                "template_version": "1.0.0",
+                                "shot_count": 1,
+                            }
+                        ]
+                    )
                     self.assertEqual(rec["reproducibility"]["templates_used"], used)
                     arts = {a["role"]: a for a in rec["artifacts"]}
                     tags, pixels = [], []
@@ -402,8 +423,12 @@ class HybridRenderCliTests(unittest.TestCase):
                         tag = media._run("ffprobe", "-show_entries", "format_tags=comment",
                                          "-of", "default=nk=1:nw=1", str(path)).strip().decode()
                         digests = rec["reproducibility"]["input_digests"]
-                        payload = dict(role=role, digests=digests, job=sha256_file(self.ws / f"{name}.json"),
-                                       timeline=sha256_file(self.tl_path))
+                        payload = {
+                            "role": role,
+                            "digests": digests,
+                            "job": sha256_file(self.ws / f"{name}.json"),
+                            "timeline": sha256_file(self.tl_path),
+                        }
                         raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
                         self.assertEqual(tag, "avs-hybrid-v1:" + hashlib.sha256(raw).hexdigest())
                         self.assertEqual(tag, art["plan_stamp"])
@@ -473,6 +498,7 @@ class HybridRenderCliTests(unittest.TestCase):
         job["assets"][0].update(relpath="inputs/anomalies.mp4", sha256=sha256_file(source))
         job["qa_policy"].update(max_freeze_ms=750, max_silence_ms=1000)
         qa = self._render(job, "anomalies", 2)["qa"]
+        self.assertFalse((self.ws / "lyrics_layouts.v1.json").exists())
         anomalies = qa["anomalies"]
         self.assertEqual(anomalies["black_frames"]["ranges"], [[0, 24]])
         self.assertEqual(anomalies["freeze_frames"]["shot_ids"], ["black", "flash"])
@@ -490,7 +516,7 @@ class HybridRenderCliTests(unittest.TestCase):
             shot = self._clip(start, end) if i % 2 else self._template(end)
             shot["timing"]["start_frame"] = start
             shot["shot_id"] = f"shot_{i}"
-            shot["transition_in"] = dict(kind=transition, frames=0 if transition == "cut" else 5)
+            shot["transition_in"] = {"kind": transition, "frames": 0 if transition == "cut" else 5}
             shots.append(shot)
         job = self._base_job(shots=shots, clean_name=None)
         rec = self._render(job, "transitions")
@@ -534,6 +560,16 @@ class HybridRenderCliTests(unittest.TestCase):
                 self.assertEqual(rec["errors"][0]["code"], code)
                 self.assertFalse((self.ws / "outputs").exists())
 
+    def test_layout_export_preserves_unrelated_files(self):
+        job = self._base_job(shots=[self._template(72)])
+        sidecar = self.ws / "lyrics_layouts.v1.json"
+        original = b'{"keep":true}'
+        sidecar.write_bytes(original)
+        rec = self._render(job, "collision", 1)
+        self.assertEqual(rec["errors"][0]["code"], "output_path_collision")
+        self.assertEqual(sidecar.read_bytes(), original)
+        self.assertFalse((self.ws / "outputs").exists())
+
     def test_video_and_receipt_symlink_escapes_are_rejected(self):
         outside = Path(self.enterContext(tempfile.TemporaryDirectory()))
         external = outside / "external.mp4"
@@ -552,6 +588,12 @@ class HybridRenderCliTests(unittest.TestCase):
                             "--receipt", dest)
             self.assertEqual(proc.returncode, 1)
             self.assertFalse((outside / "receipt.json").exists())
+        target = outside / "layouts.json"
+        target.write_bytes(b"untouched")
+        (self.ws / "lyrics_layouts.v1.json").symlink_to(target)
+        rec = self._render(self._base_job(shots=[self._template(72)]), "layout_link", 1)
+        self.assertEqual(rec["errors"][0]["code"], "symlink_rejected")
+        self.assertEqual(target.read_bytes(), b"untouched")
 
     def test_offbeat_cut_returns_exit_code_2_and_flags_rework_shot(self) -> None:
         total = self.timeline["timing"]["total_frames"]
@@ -631,6 +673,7 @@ class HybridRenderCliTests(unittest.TestCase):
         rec_paid = json.loads((self.ws / "outputs" / "receipt_paid.json").read_text(encoding="utf-8"))
         self.assertTrue(validate_render_artifact_receipt(rec_paid)["ok"])
         self.assertEqual(rec_paid["status"], "failed")
+        self.assertFalse((self.ws / "outputs" / "lyrics_layouts.v1.json").exists())
         self.assertEqual(rec_paid["errors"][0]["code"], "paid_mode_forbidden")
 
         # Case 2: hash mismatch
@@ -969,6 +1012,7 @@ class HybridRenderCliTests(unittest.TestCase):
 
     def test_preview_thumbnail_and_contact_sheet_encode_true_format_by_extension(self) -> None:
         import numpy as np
+
         from avs.hybrid_render import _write_preview_images
 
         sample_rgb = np.full((180, 320, 3), 96, dtype=np.uint8)

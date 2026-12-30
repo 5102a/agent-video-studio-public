@@ -64,13 +64,13 @@ def probe_media(mp4_path: Path, *, compute_pcm_sha256: bool = True) -> dict[str,
 
     avg_rate_str = video.get("avg_frame_rate") or video.get("r_frame_rate") or "24/1"
     avg_fps = float(Fraction(avg_rate_str))
-    fps_int = max(1, int(round(avg_fps)))
+    fps_int = max(1, round(avg_fps))
 
     dur_raw = video.get("duration") or info.get("format", {}).get("duration")
     if dur_raw is not None:
-        duration_ms = max(1, int(round(float(dur_raw) * 1000.0)))
+        duration_ms = max(1, round(float(dur_raw) * 1000.0))
     else:
-        duration_ms = max(1, int(round(Fraction(frame_count * 1000, fps_int))))
+        duration_ms = max(1, round(Fraction(frame_count * 1000, fps_int)))
 
     # Measure EBU R128 loudness & optional PCM SHA-256 on audio stream
     integrated_lufs: float | None = None
@@ -106,7 +106,7 @@ def probe_media(mp4_path: Path, *, compute_pcm_sha256: bool = True) -> dict[str,
                 dbtp = 20.0 * math.log10(pk)
                 if math.isfinite(dbtp):
                     true_peak_dbtp = max(-96.0, min(6.0, round(dbtp, 3)))
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - retain any available optional measurements
             pass
 
         if compute_pcm_sha256:
@@ -134,7 +134,7 @@ def probe_media(mp4_path: Path, *, compute_pcm_sha256: bool = True) -> dict[str,
                     "-",
                 )
                 pcm_sha256 = hashlib.sha256(pcm_bytes).hexdigest()
-            except Exception:
+            except Exception:  # noqa: BLE001 - optional digest
                 pcm_sha256 = None
 
     def _opt_str(val: Any) -> str | None:
@@ -189,7 +189,7 @@ def evaluate_beat_cut_sync(
     outliers: list[dict[str, Any]] = []
     for shot in resolved_shots[1:]:
         cut_frame = int(shot["start_frame"])
-        cut_ms = int(round(Fraction(cut_frame * 1000, fps)))
+        cut_ms = round(Fraction(cut_frame * 1000, fps))
         nearest = min(beats, key=lambda b: abs(cut_ms - int(b["time_ms"])))
         offset_ms = int(abs(cut_ms - int(nearest["time_ms"])))
         offsets.append(offset_ms)
@@ -209,7 +209,7 @@ def evaluate_beat_cut_sync(
         "threshold_ms": threshold,
         "cuts_evaluated": len(offsets),
         "max_offset_ms": int(max(offsets)),
-        "mean_offset_ms": int(round(sum(offsets) / float(len(offsets)))),
+        "mean_offset_ms": round(sum(offsets) / float(len(offsets))),
         "p95_offset_ms": int(sorted_off[p95_idx]),
         "pass": len(outliers) == 0,
         "outliers": outliers,
@@ -342,7 +342,7 @@ def _scan_video_anomalies(
                     else:
                         if freeze_run_start is not None:
                             run_frames = idx - freeze_run_start
-                            run_ms = int(round(Fraction(run_frames * 1000, fps)))
+                            run_ms = round(Fraction(run_frames * 1000, fps))
                             if run_ms >= max_freeze_ms:
                                 freeze_count += 1
                                 max_freeze_run_ms = max(max_freeze_run_ms, run_ms)
@@ -353,11 +353,13 @@ def _scan_video_anomalies(
 
                     if idx >= 2 and prev2 is not None and prev_mad is not None:
                         center = idx - 1
-                        if center not in cut_frames and idx not in cut_frames:
-                            if min(prev_mad, step) >= flash_step_mad:
-                                back = _mad_bytes(prev2, cur)
-                                if back <= flash_return_mad:
-                                    flash_frames.append(center)
+                        if (
+                            center not in cut_frames
+                            and idx not in cut_frames
+                            and min(prev_mad, step) >= flash_step_mad
+                            and _mad_bytes(prev2, cur) <= flash_return_mad
+                        ):
+                            flash_frames.append(center)
                     prev_mad = step
                 prev2, prev = prev, cur
 
@@ -375,7 +377,7 @@ def _scan_video_anomalies(
         black_runs.append([black_start, expected_frames])
     if freeze_run_start is not None:
         run_frames = expected_frames - freeze_run_start
-        run_ms = int(round(Fraction(run_frames * 1000, fps)))
+        run_ms = round(Fraction(run_frames * 1000, fps))
         if run_ms >= max_freeze_ms:
             freeze_count += 1
             max_freeze_run_ms = max(max_freeze_run_ms, run_ms)
@@ -444,17 +446,17 @@ def _scan_silence_gaps(
             if edge == "start":
                 start_s = float(val)
             elif edge == "end" and start_s is not None:
-                s_ms = max(0, int(round(start_s * 1000.0)))
-                e_ms = min(duration_ms, max(s_ms + 1, int(round(float(val) * 1000.0))))
+                s_ms = max(0, round(start_s * 1000.0))
+                e_ms = min(duration_ms, max(s_ms + 1, round(float(val) * 1000.0)))
                 if e_ms - s_ms >= max_sil_ms:
                     ranges_ms.append([s_ms, e_ms])
                 start_s = None
         if start_s is not None:
-            s_ms = max(0, int(round(start_s * 1000.0)))
+            s_ms = max(0, round(start_s * 1000.0))
             e_ms = max(s_ms + 1, duration_ms)
             if e_ms - s_ms >= max_sil_ms:
                 ranges_ms.append([s_ms, e_ms])
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - retain ranges found before probe failure
         pass
 
     max_found = max((r[1] - r[0] for r in ranges_ms), default=0)
@@ -570,8 +572,8 @@ def run_mv_qa(
             )
 
     for sr in silence_rep["ranges_ms"]:
-        sf = int(round(Fraction(sr[0] * fps, 1000)))
-        ef = max(sf + 1, int(round(Fraction(sr[1] * fps, 1000))))
+        sf = round(Fraction(sr[0] * fps, 1000))
+        ef = max(sf + 1, round(Fraction(sr[1] * fps, 1000)))
         for s in _shots_overlapping_frames(resolved_shots, sf, ef):
             _flag(
                 str(s["shot_id"]),

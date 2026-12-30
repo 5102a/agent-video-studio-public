@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Validate release asset scope and write/verify SHA256SUMS and a manifest.
 
 This tool never tags, signs, uploads or publishes anything. It rejects files

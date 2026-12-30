@@ -130,6 +130,8 @@ def run_checks(log, bundle, video, refpath, clean, artifact):
     else:
         log.pending("G05", "missing master PCM")
         log.pending("G02", "missing master PCM")
+    v = media.tracks(info, "video")[0]
+    raster = v["width"], v["height"]
     if clean:
         bg = media.probe(clean)
         streams = media.tracks(bg, "video")
@@ -137,14 +139,13 @@ def run_checks(log, bundle, video, refpath, clean, artifact):
         if (
             not times
             or [x - times[0] for x in times] != pts
-            or (streams[0]["width"], streams[0]["height"]) != (1920, 1080)
+            or (streams[0]["width"], streams[0]["height"]) != raster
         ):
             log.pending("G00", "unpaired background PTS or dimensions")
             clean = None
-    v = media.tracks(info, "video")[0]
     atoms, evidence = [], {}
     if (
-        (v["width"], v["height"]) == (1920, 1080)
+        raster in media.MV_RASTERS
         and len(pts) <= 901
         and all(a < b for a, b in itertools.pairwise(pts))
     ):
@@ -152,7 +153,8 @@ def run_checks(log, bundle, video, refpath, clean, artifact):
             v.get(key) != "bt709" for key in ("color_space", "color_primaries", "color_transfer")
         ):
             log.pending("G04", "untrusted SDR conversion")
-        markers, atoms, evidence = scan(log, bundle, video, clean, pts, ref)
+        validate_mv_eval_bundle(bundle, raster=raster)
+        markers, atoms, evidence = scan(log, bundle, video, clean, pts, ref, raster)
         if len(ref):
             anchors(log, bundle["sync_anchors"], pts, markers, ref, out, audio_start)
     return artifact, atoms, evidence, float(duration)

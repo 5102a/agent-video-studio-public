@@ -6,6 +6,7 @@ frames to the RGB compositor. Only shots that rewind need a lossless spool.
 
 from __future__ import annotations
 
+import itertools
 import json
 import shutil
 import subprocess
@@ -179,7 +180,7 @@ def clip_frames(
 ) -> Iterator[np.ndarray]:
     """Yield one RGB frame per planned index without buffering the entire clip."""
     first, last = indices[0], max(indices)
-    rewind = any(b < a for a, b in zip(indices, indices[1:]))
+    rewind = any(b < a for a, b in itertools.pairwise(indices))
     try:
         filters = [
             _cfr(fps), f"trim=start_frame={first}:end_frame={last + 1}",
@@ -187,8 +188,10 @@ def clip_frames(
         ]
         offsets: dict[int, tuple[int, int]] = {}
         pos = 0
-        spool = tempfile.NamedTemporaryFile(dir=temp_dir) if rewind else nullcontext()
-        with spool as cache, closing(_decode(path, filters, width * height * 3)) as decoded:
+        with (
+            (tempfile.NamedTemporaryFile(dir=temp_dir) if rewind else nullcontext()) as cache,
+            closing(_decode(path, filters, width * height * 3)) as decoded,
+        ):
             for index, raw in enumerate(decoded, first):
                 if pos == len(indices) or index != indices[pos]:
                     continue

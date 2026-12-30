@@ -8,6 +8,7 @@ import tempfile
 from fractions import Fraction
 from threading import Timer
 
+from .mv_eval_contracts import MV_RASTERS
 from .mv_eval_l0 import loudness
 
 # Only single-file demuxers. Never hand an untrusted playlist to a player.
@@ -112,11 +113,13 @@ def inspect(log, info, digest, fps):
     delta = max(abs(da - dv), abs(dv - target), abs(da - target))
     vr = sum(int(x["size"]) * 8 for x in entries(info, v, "packet")) / dv if dv else 0
     ar = sum(int(x["size"]) * 8 for x in entries(info, a, "packet")) / da if da else 0
+    raster = v.get("width"), v.get("height")
+    width, height = raster if raster in MV_RASTERS else MV_RASTERS[0]
     spec = {
         "codec_name": "h264",
         "profile": "High",
-        "width": 1920,
-        "height": 1080,
+        "width": width,
+        "height": height,
         "sample_aspect_ratio": "1:1",
         "field_order": "progressive",
         "pix_fmt": "yuv420p",
@@ -219,7 +222,7 @@ def inspect(log, info, digest, fps):
     }, pts
 
 
-def rgb_frames(path):
+def rgb_frames(path, raster=MV_RASTERS[0]):
     import numpy as np
 
     cmd = [
@@ -236,7 +239,8 @@ def rgb_frames(path):
         "rawvideo",
         "-",
     ]
-    size = 1920 * 1080 * 3
+    width, height = raster
+    size = width * height * 3
     with (
         tempfile.TemporaryFile() as err,
         subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err) as proc,
@@ -248,7 +252,7 @@ def rgb_frames(path):
             while data := proc.stdout.read(size):
                 if len(data) != size:
                     raise EOFError("truncated RGB frame")
-                yield np.frombuffer(data, "u1").reshape(1080, 1920, 3)
+                yield np.frombuffer(data, "u1").reshape(height, width, 3)
             if proc.wait(timeout=300):
                 if not deadline.is_alive():
                     raise subprocess.TimeoutExpired(cmd, 300)

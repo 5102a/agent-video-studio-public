@@ -91,24 +91,24 @@ DEFAULT_LYRICS_OVERLAY: dict[str, Any] = {
     "mode": "overlay_layer",
     "font_family": "PingFang SC",
     "font_asset_id": None,
-    "font_size_px": 44,
+    "font_size_px": 68,
     "safe_margin_ratio": {"horizontal": 0.08, "vertical": 0.08},
     "position": "bottom_center",
     "colors": {
         "primary_hex": "#FFFFFF",
-        "secondary_hex": "#D2E4FF",
-        "outline_hex": "#0B1020",
+        "secondary_hex": "#EDF3FF",
+        "outline_hex": "#040813",
         "outline_width_px": 3.0,
         "shadow_opacity": 0.65,
     },
     "animation": "fade",
     "bilingual_layout": "stacked_below",
-    "translation_scale": 0.72,
+    "translation_scale": 0.62,
 }
 
 
 def effective_lyrics_overlay(job: dict[str, Any]) -> dict[str, Any]:
-    """Return job's ``lyrics_overlay`` or the frozen default ``overlay_layer`` config."""
+    """Return job's ``lyrics_overlay`` or the default ``overlay_layer`` config."""
     lo = job.get("lyrics_overlay")
     if isinstance(lo, dict):
         return lo
@@ -588,7 +588,7 @@ def _check_relpath(
 def _check_no_second_keys(obj: Any, where: str, errors: list[str]) -> None:
     if type(obj) is dict:
         for key, value in obj.items():
-            if type(key) is str and (key.endswith("_s") or key.endswith("_seconds")):
+            if type(key) is str and key.endswith(("_s", "_seconds")):
                 errors.append(f"{where}.{key}: forbidden seconds-based key (use integer _ms)")
             _check_no_second_keys(value, f"{where}.{key}", errors)
     elif type(obj) is list:
@@ -991,9 +991,10 @@ def validate_music_timeline(doc: Any) -> dict[str, Any]:
         elif src_fmt in ("lrc", "srt"):
             _check_relpath(lyrics.get("source_relpath"), "lyrics.source_relpath", errors)
             _check_sha256(lyrics.get("source_sha256"), "lyrics.source_sha256", errors)
-        if "language" in lyrics and lyrics["language"] is not None:
-            if type(lyrics["language"]) is not str or not _LANGUAGE_RE.fullmatch(lyrics["language"]):
-                errors.append("lyrics.language: invalid BCP-47/bilingual tag")
+        if lyrics.get("language") is not None and (
+            type(lyrics["language"]) is not str or not _LANGUAGE_RE.fullmatch(lyrics["language"])
+        ):
+            errors.append("lyrics.language: invalid BCP-47/bilingual tag")
         lines = lyrics.get("lines")
         if type(lines) is not list or len(lines) > 4096:
             errors.append("lyrics.lines: expected list with <= 4096 items")
@@ -1514,9 +1515,10 @@ def validate_hybrid_render_job(doc: Any, *, allow_paid: bool = False) -> dict[st
                                 _check_num_range(cg["saturation"], f"{w}.color_grade.saturation", 0.0, 2.0, errors)
                             if "contrast" in cg:
                                 _check_num_range(cg["contrast"], f"{w}.color_grade.contrast", 0.5, 2.0, errors)
-                            if "tint_hex" in cg and cg["tint_hex"] is not None:
-                                if type(cg["tint_hex"]) is not str or not _HEX_COLOR_RE.fullmatch(cg["tint_hex"]):
-                                    errors.append(f"{w}.color_grade.tint_hex: invalid hex color")
+                            if cg.get("tint_hex") is not None and (
+                                type(cg["tint_hex"]) is not str or not _HEX_COLOR_RE.fullmatch(cg["tint_hex"])
+                            ):
+                                errors.append(f"{w}.color_grade.tint_hex: invalid hex color")
             else:
                 errors.append(f"{w}.kind: expected 'template' or 'prerendered_clip'")
                 continue
@@ -1833,82 +1835,81 @@ def validate_render_artifact_receipt(doc: Any) -> dict[str, Any]:
                 _check_relpath(art.get("relpath"), f"{w}.relpath", errors)
                 _check_int_range(art.get("size_bytes"), f"{w}.size_bytes", 1, None, errors)
                 _check_sha256(art.get("sha256"), f"{w}.sha256", errors)
-                if "plan_stamp" in art and art["plan_stamp"] is not None:
-                    if type(art["plan_stamp"]) is not str or not _PLAN_STAMP_RE.fullmatch(
-                        art["plan_stamp"]
-                    ):
-                        errors.append(f"{w}.plan_stamp: invalid plan_stamp format")
+                if art.get("plan_stamp") is not None and (
+                    type(art["plan_stamp"]) is not str or not _PLAN_STAMP_RE.fullmatch(art["plan_stamp"])
+                ):
+                    errors.append(f"{w}.plan_stamp: invalid plan_stamp format")
                 if "shot_id" in art:
                     _check_shot_id(art["shot_id"], f"{w}.shot_id", errors, nullable=True)
 
     # media_probe
     mp = doc.get("media_probe")
-    if mp is not None:
-        if _check_obj(
-            mp,
-            "media_probe",
-            {
-                "frame_count",
-                "fps_int",
-                "avg_fps",
-                "width",
-                "height",
-                "duration_ms",
-                "video_codec",
-                "audio_codec",
-                "audio_sample_rate_hz",
-                "audio_channels",
-                "pix_fmt",
-                "color_space",
-                "integrated_lufs",
-                "true_peak_dbtp",
-            },
-            {"color_primaries", "color_transfer", "pcm_sha256"},
+    if mp is not None and _check_obj(
+        mp,
+        "media_probe",
+        {
+            "frame_count",
+            "fps_int",
+            "avg_fps",
+            "width",
+            "height",
+            "duration_ms",
+            "video_codec",
+            "audio_codec",
+            "audio_sample_rate_hz",
+            "audio_channels",
+            "pix_fmt",
+            "color_space",
+            "integrated_lufs",
+            "true_peak_dbtp",
+        },
+        {"color_primaries", "color_transfer", "pcm_sha256"},
+        errors,
+    ):
+        _check_int_range(mp.get("frame_count"), "media_probe.frame_count", 1, None, errors)
+        _check_int_range(mp.get("fps_int"), "media_probe.fps_int", 1, 120, errors)
+        _check_num_range(
+            mp.get("avg_fps"), "media_probe.avg_fps", None, 240.0, errors, exclusive_min=0.0
+        )
+        _check_int_range(mp.get("width"), "media_probe.width", 2, 4096, errors)
+        _check_int_range(mp.get("height"), "media_probe.height", 2, 4096, errors)
+        if _is_int(mp.get("width")) and mp["width"] % 2 != 0:
+            errors.append("media_probe.width: must be even")
+        if _is_int(mp.get("height")) and mp["height"] % 2 != 0:
+            errors.append("media_probe.height: must be even")
+        _check_int_range(mp.get("duration_ms"), "media_probe.duration_ms", 1, None, errors)
+        for sf in ("video_codec", "pix_fmt"):
+            if type(mp.get(sf)) is not str or not (1 <= len(mp[sf]) <= 32):
+                errors.append(f"media_probe.{sf}: expected 1..32 char string")
+        for nsf in ("audio_codec", "color_space", "color_primaries", "color_transfer"):
+            if mp.get(nsf) is not None and (
+                type(mp[nsf]) is not str or not (1 <= len(mp[nsf]) <= 32)
+            ):
+                errors.append(f"media_probe.{nsf}: expected 1..32 char string or null")
+        _check_int_range(
+            mp.get("audio_sample_rate_hz"),
+            "media_probe.audio_sample_rate_hz",
+            8000,
+            192000,
             errors,
-        ):
-            _check_int_range(mp.get("frame_count"), "media_probe.frame_count", 1, None, errors)
-            _check_int_range(mp.get("fps_int"), "media_probe.fps_int", 1, 120, errors)
-            _check_num_range(
-                mp.get("avg_fps"), "media_probe.avg_fps", None, 240.0, errors, exclusive_min=0.0
-            )
-            _check_int_range(mp.get("width"), "media_probe.width", 2, 4096, errors)
-            _check_int_range(mp.get("height"), "media_probe.height", 2, 4096, errors)
-            if _is_int(mp.get("width")) and mp["width"] % 2 != 0:
-                errors.append("media_probe.width: must be even")
-            if _is_int(mp.get("height")) and mp["height"] % 2 != 0:
-                errors.append("media_probe.height: must be even")
-            _check_int_range(mp.get("duration_ms"), "media_probe.duration_ms", 1, None, errors)
-            for sf in ("video_codec", "pix_fmt"):
-                if type(mp.get(sf)) is not str or not (1 <= len(mp[sf]) <= 32):
-                    errors.append(f"media_probe.{sf}: expected 1..32 char string")
-            for nsf in ("audio_codec", "color_space", "color_primaries", "color_transfer"):
-                if nsf in mp and mp[nsf] is not None:
-                    if type(mp[nsf]) is not str or not (1 <= len(mp[nsf]) <= 32):
-                        errors.append(f"media_probe.{nsf}: expected 1..32 char string or null")
-            _check_int_range(
-                mp.get("audio_sample_rate_hz"),
-                "media_probe.audio_sample_rate_hz",
-                8000,
-                192000,
-                errors,
-                nullable=True,
-            )
-            _check_int_range(
-                mp.get("audio_channels"),
-                "media_probe.audio_channels",
-                1,
-                8,
-                errors,
-                nullable=True,
-            )
-            _check_num_range(
-                mp.get("integrated_lufs"), "media_probe.integrated_lufs", -70.0, 0.0, errors, nullable=True
-            )
-            _check_num_range(
-                mp.get("true_peak_dbtp"), "media_probe.true_peak_dbtp", -96.0, 6.0, errors, nullable=True
-            )
-            if "pcm_sha256" in mp:
-                _check_sha256(mp["pcm_sha256"], "media_probe.pcm_sha256", errors, nullable=True)
+            nullable=True,
+        )
+        _check_int_range(
+            mp.get("audio_channels"),
+            "media_probe.audio_channels",
+            1,
+            8,
+            errors,
+            nullable=True,
+        )
+        _check_num_range(
+            mp.get("integrated_lufs"), "media_probe.integrated_lufs", -70.0, 0.0, errors, nullable=True
+        )
+        _check_num_range(
+            mp.get("true_peak_dbtp"), "media_probe.true_peak_dbtp", -96.0, 6.0, errors, nullable=True
+        )
+        if "pcm_sha256" in mp:
+            _check_sha256(mp["pcm_sha256"], "media_probe.pcm_sha256", errors, nullable=True)
 
     # qa
     qa = doc.get("qa")
@@ -2206,8 +2207,7 @@ def validate_render_artifact_receipt(doc: Any) -> dict[str, Any]:
             errors.append("status=='failed': next_action must be non-empty")
         if not (type(err_list) is list and len(err_list) >= 1):
             errors.append("status=='failed': errors must contain at least one entry")
-    elif status == "needs_review":
-        if not (type(na) is str and na.strip()):
-            errors.append("status=='needs_review': next_action must be non-empty")
+    elif status == "needs_review" and not (type(na) is str and na.strip()):
+        errors.append("status=='needs_review': next_action must be non-empty")
 
     return {"ok": not errors, "errors": errors}

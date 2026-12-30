@@ -9,13 +9,21 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from ._base import (
+    apply_camera_motion,
     ensure_nonblack_bg,
+    frame_phase,
     lerp_rgb,
     parse_palette,
     reactive_value,
     resize_rgb_array,
     vertical_gradient_field,
 )
+
+
+def _backdrop(field, width, height, params, frame_idx, shot_len):
+    """Move the light field behind the display, keeping its bright dial fixed."""
+    rgb = apply_camera_motion(field.astype("uint8"), params, frame_phase(frame_idx, shot_len))
+    return Image.fromarray(rgb).resize((width, height))
 
 
 def render_spectrum_bars(
@@ -27,68 +35,97 @@ def render_spectrum_bars(
     audio_state: dict[str, float],
 ) -> np.ndarray:
     cols = parse_palette(params)
-    c_bg0 = ensure_nonblack_bg(cols[0], 26)
-    c_bg1 = ensure_nonblack_bg(cols[1], 40)
-    c_bar0 = cols[1]
-    c_bar1 = cols[2]
     seed = int(params.get("seed", 11))
     density = float(params.get("density", 0.65))
-    speed = float(params.get("speed", 1.0))
-    react = reactive_value(params, audio_state)
-    low = float(audio_state.get("low", 0.4))
-    mid = float(audio_state.get("mid", 0.4))
-    high = float(audio_state.get("high", 0.35))
-    beat = float(audio_state.get("beat_pulse", 0.0))
-    t = frame_idx * 0.085 * max(0.3, speed)
-
-    sw, sh = (320, 180) if width >= height else (180, 320)
-    bg = vertical_gradient_field(sw, sh, c_bg0, c_bg1).astype(np.uint8)
-    img = Image.fromarray(resize_rgb_array(bg, width, height), mode="RGB")
-    draw = ImageDraw.Draw(img, "RGBA")
-
-    n_bars = int(24 + 32 * density)
-    margin_x = int(width * 0.08)
-    usable_w = width - 2 * margin_x
-    step = usable_w / float(n_bars)
-    bar_w = max(4, int(step * 0.68))
-    cy = int(height * 0.52)
-    max_h = height * 0.34
-
-    # Subtle horizon centerline
-    draw.line((margin_x, cy, width - margin_x, cy), fill=(*c_bar1, 90), width=2)
-
-    for i in range(n_bars):
-        u = i / max(1.0, n_bars - 1.0)
-        # Symmetric spectrum envelope from low -> mid -> high
-        dist_center = abs(u - 0.5) * 2.0
-        band_val = (
-            low * max(0.0, 1.0 - dist_center * 1.2)
-            + mid * max(0.0, 1.0 - abs(dist_center - 0.45) * 1.6)
-            + high * max(0.0, (dist_center - 0.2) * 1.25)
+    speed = float(params.get("speed", 1))
+    unit = min(width, height)
+    t = frame_idx / audio_state.get("fps", 30) * speed
+    gain = float(params.get("motion_intensity", 1))
+    react = min(1, reactive_value(params, audio_state))
+    bands = [audio_state.get(k, react) for k in ("low", "mid", "high")]
+    beat = audio_state.get("beat_pulse", 0)
+    cx, cy = width / 2, height * 0.485
+    # Only the atmospheric lighting is sampled on a coarse grid. All strokes
+    # and silhouettes below are rasterized directly at delivery resolution.
+    x, y = np.meshgrid(np.linspace(-1, 1, 256), np.linspace(-1, 1, 160))
+    glow = np.exp(-5 * (y + 0.09) ** 2 - 1.7 * x**2)
+    bg = np.array(lerp_rgb((5, 13, 38), cols[0], 0.08)) + glow[..., None] * (10, 28, 66)
+    bg += np.exp(-34 * y**2)[..., None] * (4, 16, 22)
+    img = _backdrop(bg, width, height, params, frame_idx, shot_len)
+    # Composite once. Drawing translucent lines straight onto RGB compounds
+    # coverage at every join, especially where the waveform changes direction.
+    stage = Image.new("RGBA", img.size)
+    draw = ImageDraw.Draw(stage)
+    rng = np.random.default_rng(seed)
+    for u, v, depth in rng.random((int(180 + density * 460), 3)):
+        px = u * width
+        py = ((v - t * (0.003 + depth * 0.012)) % 1) * height
+        r = max(0.5, unit * 0.0017 * depth)
+        draw.ellipse((px - r, py - r, px + r, py + r), fill=(121, 200, 255, int(14 + 32 * depth)))
+    for k in range(-20, 21):
+        draw.line(
+            (cx + k * width * 0.012, cy, cx + k * width * 0.13, height),
+            fill=(34, 121, 204, 100),
+            width=max(1, unit // 640),
         )
-        harmonic = 0.5 + 0.5 * math.sin(t * 2.3 + i * 0.62 + seed) * math.cos(t * 1.4 - i * 0.37)
-        arch = 0.45 + 0.55 * math.sin(u * math.pi)
-        level = min(
-            0.96,
-            max(0.08, (0.12 + 0.34 * band_val + 0.30 * harmonic + 0.14 * beat + 0.08 * react) * arch),
-        )
-        bh = max(8.0, level * max_h)
-        x0 = int(margin_x + i * step + (step - bar_w) * 0.5)
-        x1 = x0 + bar_w
-        col = lerp_rgb(c_bar0, c_bar1, u * 0.7 + level * 0.3)
-        # Main upward bar
-        draw.rounded_rectangle((x0, cy - bh, x1, cy - 3), radius=max(2, bar_w // 4), fill=(*col, 235))
-        # Soft mirrored reflection downward
+    for k in range(17):
+        z = ((k + t * 0.72) % 17) / 17
+        py = cy + (height - cy) * z**2
+        draw.line((0, py, width, py), fill=(46, 134, 214, int(90 * z)), width=max(1, unit // 540))
+
+    points = []
+    for i in range(361):
+        u = i / 360
+        wave = math.sin(72 * u - 3 * t) + 0.5 * math.sin(143 * u + 4 * t)
+        amp = unit * 0.012 * math.sin(math.pi * u) * (0.48 + 0.52 * react)
+        points.append((width * (0.05 + 0.9 * u), cy + wave * amp))
+    draw.line(points, fill=(131, 236, 252, 26), width=max(1, unit // 240))
+    draw.line(
+        (width * 0.05, cy, width * 0.95, cy), fill=(135, 226, 242, 197), width=max(1, unit // 500)
+    )
+
+    count = int((28 + 32 * density) * min(1, width / (1.55 * unit)))
+    pitch = width * 0.44 / count
+    radius = max(0.5, pitch * 0.31)
+    aqua = lerp_rgb((53, 234, 248), cols[2], 0.24)
+    violet = lerp_rgb((189, 111, 254), cols[1], 0.16)
+
+    def bar(px, base, end, ink):
         draw.rounded_rectangle(
-            (x0, cy + 4, x1, cy + 4 + bh * 0.42),
-            radius=max(2, bar_w // 4),
-            fill=(*col, 85),
+            (px - radius, min(base, end), px + radius, max(base, end)), radius=radius, fill=ink
         )
-        # Floating peak cap
-        cap_y = cy - bh - 10 - 6 * beat
-        draw.rectangle((x0, cap_y - 4, x1, cap_y), fill=(245, 250, 255, 220))
 
-    return np.asarray(img, dtype=np.uint8)
+    for k in range(count):
+        d = (k + 0.5) / count
+        b = min(1, int(2 * d))
+        f = 2 * d - b
+        energy = bands[b] * (1 - f) + bands[b + 1] * f
+        ripple = math.sin(2.1 * t + k * 0.52 + seed) * math.cos(1.3 * t - k * 0.25)
+        shape = (1 - 0.58 * d) * (0.84 + 0.16 * math.cos(k * 1.75 + seed))
+        level = 0.27 + gain**0.5 * (0.47 * energy + 0.14 * react + 0.14 * beat + 0.12 * ripple)
+        length = height * 0.37 * shape * max(0.2, min(1, level))
+        color = lerp_rgb(aqua, violet, d)
+        # Keep the bright emitter stationary. Only the lower-luminance
+        # extensions travel, so a peak cannot strobe across the same pixel.
+        for sign in (-1, 1):
+            px = cx + sign * (k + 0.5) * pitch
+            for direction, scale in ((-1, 1), (1, 0.54)):
+                base = cy + direction * unit * 0.021
+                tip = base + direction * length * scale
+                bar(px, base, tip, (*color, 36 if direction < 0 else 28))
+                bar(
+                    px,
+                    base,
+                    base + direction * height * 0.068 * shape * scale,
+                    (*color, 204 if direction < 0 else 122),
+                )
+            draw.line(
+                (px - radius, cy - unit * 0.029 - length, px + radius, cy - unit * 0.029 - length),
+                fill=(*color, 29),
+                width=max(1, unit // 310),
+            )
+    img.paste(stage, mask=stage)
+    return np.asarray(img)
 
 
 def render_pulse_rings(
@@ -100,52 +137,61 @@ def render_pulse_rings(
     audio_state: dict[str, float],
 ) -> np.ndarray:
     cols = parse_palette(params)
-    c0 = ensure_nonblack_bg(cols[0], 26)
-    c1 = cols[1]
-    c2 = cols[2]
-    seed = int(params.get("seed", 12))
-    speed = float(params.get("speed", 1.0))
+    unit = min(width, height)
+    cx, cy = width / 2, height / 2
+    drive = min(1, reactive_value(params, audio_state))
+    beat = audio_state.get("beat_pulse", 0)
     density = float(params.get("density", 0.6))
-    react = reactive_value(params, audio_state)
-    beat = float(audio_state.get("beat_pulse", 0.0))
-    t = frame_idx * 0.045 * max(0.3, speed)
-
-    sw, sh = (320, 180) if width >= height else (180, 320)
-    yy = np.linspace(-1.0, 1.0, sh, dtype=np.float32)[:, None]
-    xx = np.linspace(-1.0, 1.0, sw, dtype=np.float32)[None, :]
-    r = np.sqrt((xx * (sw / float(sh))) ** 2 + yy ** 2)
-    glow = np.exp(-((r / (0.65 + 0.25 * react)) ** 2))
-    field = np.array(c0, dtype=np.float32)[None, None, :] + glow[:, :, None] * np.array(c1, dtype=np.float32) * 0.55
-    img = Image.fromarray(resize_rgb_array(np.clip(field, 0, 255).astype(np.uint8), width, height), mode="RGB")
+    speed = min(1.5, float(params.get("speed", 1)))
+    intensity = min(1, float(params.get("motion_intensity", 1)))
+    t = audio_state.get("travel", frame_idx / audio_state.get("fps", 30)) * speed
+    t += int(params.get("seed", 12)) % 113
+    ice = lerp_rgb((105, 215, 248), cols[1], 0.22)
+    amber = lerp_rgb((255, 172, 100), cols[2], 0.22)
+    x, y = np.meshgrid(np.linspace(-1, 1, 256), np.linspace(-1, 1, 160))
+    r = np.hypot(x * width, y * height) / unit
+    bloom = np.exp(-3.5 * r**2)
+    field = np.array(lerp_rgb((7, 14, 34), cols[0], 0.06)) + bloom[..., None] * (15, 33, 55)
+    img = _backdrop(field, width, height, params, frame_idx, shot_len)
     draw = ImageDraw.Draw(img, "RGBA")
 
-    cx, cy = width * 0.5, height * 0.5
-    max_r = math.hypot(cx, cy) * 0.92
-    n_rings = int(6 + 10 * density)
-    for i in range(n_rings):
-        u = (i / float(n_rings) + t * 0.45) % 1.0
-        rad = (0.06 + 0.94 * (u ** 1.3)) * max_r
-        fade = math.sin(u * math.pi)
-        w_px = max(2, int((2.0 + 7.0 * (1.0 - u)) * (1.0 + 0.35 * beat)))
-        col = lerp_rgb(c1, c2, u)
-        alpha = int(min(245, max(25, 225 * fade)))
-        draw.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(*col, alpha), width=w_px)
+    def disc(radius):
+        return cx - radius, cy - radius, cx + radius, cy + radius
 
-    # Radial beat tick spokes
-    n_ticks = 36
-    base_r = min(width, height) * (0.14 + 0.03 * beat)
-    for k in range(n_ticks):
-        ang = (k / float(n_ticks)) * math.tau + t * 0.35 + seed * 0.1
-        ext = min(width, height) * (0.04 + 0.08 * (0.5 + 0.5 * math.sin(k * 3 + t * 3.0)) + 0.06 * react)
-        x0 = cx + math.cos(ang) * base_r
-        y0 = cy + math.sin(ang) * base_r
-        x1 = cx + math.cos(ang) * (base_r + ext)
-        y1 = cy + math.sin(ang) * (base_r + ext)
-        draw.line((x0, y0, x1, y1), fill=(*c2, 195), width=3)
-
-    core_r = min(width, height) * (0.06 + 0.025 * beat + 0.015 * react)
-    draw.ellipse((cx - core_r, cy - core_r, cx + core_r, cy + core_r), fill=(*c2, 230))
-    return np.asarray(img, dtype=np.uint8)
+    # Translucent, broad ripples travel outwards from a stationary oscillator.
+    # Fade both ends of each cycle to avoid a reset at the centre.
+    count = round(6 + 6 * density)
+    far = math.hypot(cx, cy)
+    for k in range(count):
+        u = ((k + t * (0.38 + 0.4 * intensity)) % count) / count
+        radius = 0.12 * unit + (far - 0.12 * unit) * u**1.25
+        ink = lerp_rgb(ice, amber, u)
+        alpha = round((33 + 9 * drive) * math.sin(math.pi * u))
+        draw.ellipse(disc(radius), outline=(*ink, alpha), width=max(1, unit // 160))
+    for k in range(64):
+        a = math.tau * k / 64
+        x, y = math.cos(a), math.sin(a)
+        start = 0.148 * unit
+        length = 0.033 + intensity * (0.017 * math.cos(4 * a + 2 * t) + 0.04 * beat)
+        draw.line(
+            (
+                cx + x * start,
+                cy + y * start,
+                cx + x * (start + unit * length),
+                cy + y * (start + unit * length),
+            ),
+            fill=(*ice, 37),
+            width=max(1, unit // 220),
+        )
+    for k in range(6):
+        radius = unit * (0.045 + 0.016 * k)
+        draw.ellipse(
+            disc(radius),
+            outline=(*lerp_rgb(amber, ice, k / 5), 196 - k * 14),
+            width=max(1, round(unit * 0.006)),
+        )
+    draw.ellipse(disc(unit * 0.027), fill=(*amber, 226))
+    return np.asarray(img)
 
 
 def render_particle_burst(
@@ -213,47 +259,87 @@ def render_geometric_tunnel(
     audio_state: dict[str, float],
 ) -> np.ndarray:
     cols = parse_palette(params)
-    c0 = ensure_nonblack_bg(cols[0], 26)
-    c1 = cols[1]
-    c2 = cols[2]
-    seed = int(params.get("seed", 14))
-    speed = float(params.get("speed", 1.0))
-    density = float(params.get("density", 0.6))
-    react = reactive_value(params, audio_state)
-    beat = float(audio_state.get("beat_pulse", 0.0))
-    t = frame_idx * 0.05 * max(0.25, speed)
-
-    sw, sh = (320, 180) if width >= height else (180, 320)
-    bg = vertical_gradient_field(sw, sh, c0, ensure_nonblack_bg(lerp_rgb(c0, c1, 0.35), 34)).astype(np.uint8)
-    img = Image.fromarray(resize_rgb_array(bg, width, height), mode="RGB")
+    unit = min(width, height)
+    cx, cy = width * 0.5, height * 0.455
+    react = min(1, reactive_value(params, audio_state))
+    speed = float(params.get("speed", 1)) * float(params.get("motion_intensity", 1))
+    # Integrate the smoothed drive once upstream. Multiplying the current
+    # envelope by absolute time would reverse the dolly on every decay.
+    t = audio_state.get("travel", frame_idx / audio_state.get("fps", 30)) * speed
+    t += (int(params.get("seed", 0)) % 13) / 4
+    # Project push/pull into depth. Scaling the composited fine rails with
+    # integer crop boxes makes their edges jump on every crop-size change.
+    cam = params.get("camera", {})
+    if cam.get("motion") in ("push_in", "pull_out"):
+        direction = 1 if cam["motion"] == "push_in" else -1
+        t += direction * 4 * cam.get("amount", 0) * frame_phase(frame_idx, shot_len)
+    count = int(10 + params.get("density", 0.6) * 8)
+    x, y = np.meshgrid(np.linspace(-1, 1, 256), np.linspace(-0.91, 1.09, 160))
+    radius = np.hypot(x * width / unit, y * height / unit)
+    bloom = np.exp(-(radius**2) * 2.2)
+    field = np.array(lerp_rgb((35, 10, 53), cols[0], 0.1)) + bloom[..., None] * (54, 23, 65)
+    img = _backdrop(field, width, height, params, frame_idx, shot_len)
     draw = ImageDraw.Draw(img, "RGBA")
+    pink = lerp_rgb((252, 84, 177), cols[2], 0.12)
+    ice = lerp_rgb((129, 148, 255), cols[1], 0.14)
+    far = math.hypot(cx, height - cy) * 1.2
+    inner = unit * 0.092
+    sides = 8
+    rays = [
+        (math.cos(a), math.sin(a)) for a in ((k + 0.5) * math.tau / sides for k in range(sides))
+    ]
 
-    sides = 4 + (seed % 5)  # 4..8 sided polygon corridor
-    cx = width * (0.5 + 0.05 * math.sin(t * 0.7))
-    cy = height * (0.5 + 0.04 * math.cos(t * 0.6))
-    max_r = math.hypot(width, height) * 0.62
-    n_layers = int(10 + 14 * density)
+    def point(ray, r):
+        return (cx + ray[0] * r, cy + ray[1] * r)
 
-    prev_pts = None
-    for i in range(n_layers):
-        z = (i / float(n_layers) + t * 0.48) % 1.0
-        # Perspective projection: closer layers grow quadratically
-        rad = (0.04 + 0.96 * (z ** 2.1)) * max_r * (1.0 + 0.06 * beat)
-        rot = t * 0.38 + (1.0 - z) * 0.9 + seed * 0.2
-        pts = [
-            (cx + rad * math.cos(rot + k * math.tau / sides), cy + rad * math.sin(rot + k * math.tau / sides))
-            for k in range(sides)
-        ]
-        col = lerp_rgb(c1, c2, z)
-        alpha = int(min(255, max(35, 245 * (z ** 0.75))))
-        lw = max(2, int(1.5 + 5.5 * z + 1.5 * react))
-        draw.line(pts + [pts[0]], fill=(*col, alpha), width=lw, joint="curve")
-        if prev_pts is not None and z > 0.15:
-            for p0, p1 in zip(prev_pts, pts, strict=True):
-                draw.line((p0[0], p0[1], p1[0], p1[1]), fill=(*col, int(alpha * 0.28)), width=1)
-        prev_pts = pts
+    def gate(r, color, weight):
+        draw.line(
+            [point(ray, r) for ray in rays + rays[:1]],
+            fill=color,
+            width=max(1, int(unit * weight)),
+            joint="curve",
+        )
 
-    return np.asarray(img, dtype=np.uint8)
+    for k, ray in enumerate(rays):
+        nxt = rays[(k + 1) % sides]
+        if k % 2:
+            draw.polygon(
+                [point(ray, inner), point(nxt, inner), point(nxt, far), point(ray, far)],
+                fill=(9, 5, 29, 113),
+            )
+        for j in range(1, 8):
+            d = j / 8
+            lane = tuple(a * (1 - d) + b * d for a, b in zip(ray, nxt))
+            draw.line(
+                (point(lane, inner), point(lane, far)), fill=(*ice, 35), width=max(1, unit // 640)
+            )
+    gates = Image.new("RGBA", img.size)
+    draw = ImageDraw.Draw(gates)
+    for k in range(count):
+        z = ((k + t * 1.65) % count) / count
+        r = inner * (far / inner) ** z
+        ink = lerp_rgb(ice, pink, 0.5 + 0.5 * math.cos(9 * z))
+        opacity = int((31 + 8 * react) * min(1, 10 * z))
+        gate(r, (*ink, opacity), 0.002 + 0.009 * z)
+        gate(r * 1.037, (*ink, opacity // 2), 0.002)
+    img.paste(gates, mask=gates)
+    draw = ImageDraw.Draw(img, "RGBA")
+    for k, ray in enumerate(rays):
+        ink = pink if k % 4 in (0, 3) else ice
+        rail = point(ray, inner), point(ray, far)
+        for weight, alpha in ((0.018, 22), (0.006, 128), (0.002, 255)):
+            draw.line(rail, fill=(*ink, alpha), width=max(1, int(weight * unit)))
+        z = (k * 0.31 + t * 0.45) % 1
+        r = inner * (far / inner) ** z
+        draw.line(
+            (point(ray, r), point(ray, r * 1.32)),
+            fill=(248, 223, 255, 14),
+            width=max(1, unit // 240),
+        )
+    for j in range(5):
+        gate(inner * (1 + j * 0.18), (*lerp_rgb(ice, pink, j / 4), 194 - j * 19), 0.005)
+    draw.polygon([point(ray, inner * 0.92) for ray in rays], fill=(19, 9, 39))
+    return np.asarray(img)
 
 
 def render_synthwave_grid(
@@ -356,7 +442,7 @@ def render_glitch_beat(
     arr = resize_rgb_array(np.clip(field, 0, 255).astype(np.uint8), width, height)
 
     # Smooth chromatic channel displacement proportional to beat & continuous phase
-    shift = int(round((4.0 + 10.0 * beat + 4.0 * react) * min(1.5, intensity)))
+    shift = round((4.0 + 10.0 * beat + 4.0 * react) * min(1.5, intensity))
     out = arr.copy()
     if shift > 0:
         out[:, :, 0] = np.roll(arr[:, :, 0], shift, axis=1)

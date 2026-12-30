@@ -46,11 +46,18 @@ def grapheme_count(line):
 
 
 class Lyrics:
-    def __init__(self, log, bundle):
+    def __init__(self, log, bundle, raster=(1920, 1080)):
         self.log = log
         self.lines = {x["id"]: x for x in bundle["lyrics"]["lines"]}
         self.layouts = bundle["lyrics"]["layouts"]
-        self.safe = (96, math.ceil(0.08 * 1080), 1824, math.floor(0.88 * 1080))
+        w, h = raster
+        self.canvas = (0, 0, w, h)
+        self.safe = (
+            math.ceil(0.05 * w),
+            math.ceil(0.08 * h),
+            math.floor(0.95 * w),
+            math.floor(0.88 * h),
+        )
         self.ui = bundle["ui_regions"]
         self.protected = bundle["protected_regions"]
         self.seen = set()
@@ -130,13 +137,13 @@ class Lyrics:
             residual = tuple(a - b for a, b in zip(row["baseline"], row["planned_baseline"]))
             if key in self.last and self.last[key][0] + 1 == grid:
                 self.expected_pairs += 1
-                self.jitter.append(math.dist(residual, self.last[key][1]) / 1080)
+                self.jitter.append(math.dist(residual, self.last[key][1]) / self.canvas[3])
             self.last[key] = (grid, residual)
             if bg is None or row["alpha"] < 0.9:
                 continue
             before = len(cores)
             for rect in glyphs:
-                l, y, r, b = intersect(rect, (0, 0, 1920, 1080))
+                l, y, r, b = intersect(rect, self.canvas)
                 if r - l <= 2 or b - y <= 2:
                     continue
                 region = np.s_[y + 1 : b - 1, l + 1 : r - 1]
@@ -183,7 +190,9 @@ class Lyrics:
                     ]
                     self.issue("E_LYR_OCCLUDE", ids, ratio, 0.05, "ratio", t, end)
         if grid is not None:
-            self.areas.append(union([intersect(r, (0, 0, 1920, 1080)) for r in painted]) / 2073600)
+            self.areas.append(
+                union([intersect(r, self.canvas) for r in painted]) / area(self.canvas)
+            )
             if active_ids:
                 self.expected_text += 1
             if cores:

@@ -57,9 +57,13 @@ def area_mean(image, axis, count):
 
 def reduce_frame(rgb, box):
     view = crop(rgb, box)
+    # Preserve square pixels and the same 6x6 integration kernel in portrait.
+    if view.shape[:2] == (1920, 1080):
+        return ENCODED[view].reshape(320, 6, 180, 6, 3).mean(axis=(1, 3))
     if view.shape[:2] == (1080, 1920):
         return ENCODED[view].reshape(180, 6, 320, 6, 3).mean(axis=(1, 3))
-    return area_mean(area_mean(ENCODED[view], 1, 320), 0, 180).astype("f")
+    w, h = (320, 180) if rgb.shape[1] >= rgb.shape[0] else (180, 320)
+    return area_mean(area_mean(ENCODED[view], 1, w), 0, h).astype("f")
 
 
 def small_region(frame, active, box):
@@ -67,9 +71,10 @@ def small_region(frame, active, box):
     x, y, u, v = intersect(active, box)
     if x >= u or y >= v:
         return None
+    h, w = frame.shape[:2]
     return frame[
-        (y - t) * 180 // (b - t) : int(np.ceil((v - t) * 180 / (b - t))),
-        (x - l) * 320 // (r - l) : int(np.ceil((u - l) * 320 / (r - l))),
+        (y - t) * h // (b - t) : int(np.ceil((v - t) * h / (b - t))),
+        (x - l) * w // (r - l) : int(np.ceil((u - l) * w / (r - l))),
     ]
 
 
@@ -168,10 +173,10 @@ def glitches(log, pts, black, mad, outer):
     )
 
 
-def scan(log, bundle, path, clean, pts, ref):
+def scan(log, bundle, path, clean, pts, ref, raster=(1920, 1080)):
     """Consume final and background streams in lockstep. Never preview suspect flashes."""
     evidence = {}
-    lyrics = Lyrics(log, bundle)
+    lyrics = Lyrics(log, bundle, raster)
     flash = Flash()
     tool = bundle["protocol"]["tool_lock_id"]
     markers = set()
@@ -193,8 +198,8 @@ def scan(log, bundle, path, clean, pts, ref):
     candidates = set()
     prev_hist = None
     with (
-        closing(rgb_frames(path)) as full,
-        closing(rgb_frames(clean)) if clean else nullcontext(iter(())) as background,
+        closing(rgb_frames(path, raster)) as full,
+        closing(rgb_frames(clean, raster)) if clean else nullcontext(iter(())) as background,
     ):
         for i, t in enumerate(pts):
             frame = next(full, None)
@@ -229,9 +234,11 @@ def scan(log, bundle, path, clean, pts, ref):
             lyrics.frame(i, 1000 * t, end, frame, bg, grid)
             rgb = reduce_frame(bg if clean else frame, bundle["active_box"])
             small = 0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]
-            frames.append(small)
+            # Temporal matching uses a fixed 40 x 22 block grid.
+            frames.append(small if raster[0] > raster[1] else small.T)
             if grid is not None:
-                thumbs.append(rgb.reshape(18, 10, 32, 10, 3).mean(axis=(1, 3)))
+                h, w = small.shape
+                thumbs.append(rgb.reshape(h // 10, 10, w // 10, 10, 3).mean(axis=(1, 3)))
             for shot, at in midpoints[i]:
                 samples.append((shot, at, rgb, small))
             current = (

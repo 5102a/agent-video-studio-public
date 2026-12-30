@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Generate or verify a deterministic CycloneDX 1.5 SBOM for AVS.
 
 Inputs are the repository's pinned dependency lock and license ledger; no
@@ -58,7 +57,7 @@ def build_sbom(lock_path: Path, licenses_path: Path) -> dict:
     ledger = json.loads(licenses_path.read_text(encoding="utf-8"))
     packages = ledger.get("packages")
     if not isinstance(packages, dict):
-        raise ValueError("license ledger has no packages mapping")
+        raise ValueError("license ledger has no packages mapping")  # noqa: TRY004 - invalid ledger content
     missing = sorted(set(pins) - set(packages))
     extra = sorted(set(packages) - set(pins))
     if missing or extra:
