@@ -32,9 +32,9 @@ def lerp_rgb(
 ) -> tuple[int, int, int]:
     u = min(1.0, max(0.0, float(t)))
     return (
-        int(round(c0[0] + (c1[0] - c0[0]) * u)),
-        int(round(c0[1] + (c1[1] - c0[1]) * u)),
-        int(round(c0[2] + (c1[2] - c0[2]) * u)),
+        round(c0[0] + (c1[0] - c0[0]) * u),
+        round(c0[1] + (c1[1] - c0[1]) * u),
+        round(c0[2] + (c1[2] - c0[2]) * u),
     )
 
 
@@ -43,7 +43,7 @@ def ensure_nonblack_bg(rgb: tuple[int, int, int], floor: int = 24) -> tuple[int,
     luma = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
     if luma >= floor:
         return rgb
-    bump = int(math.ceil(floor - luma))
+    bump = math.ceil(floor - luma)
     return (min(255, rgb[0] + bump), min(255, rgb[1] + bump), min(255, rgb[2] + bump))
 
 
@@ -117,12 +117,12 @@ def apply_camera_motion(
     else:
         return rgb
 
-    crop_w = max(2, int(round(w / zoom)))
-    crop_h = max(2, int(round(h / zoom)))
+    crop_w = max(2, round(w / zoom))
+    crop_h = max(2, round(h / zoom))
     cx = w * (0.5 + dx)
     cy = h * (0.5 + dy)
-    x0 = int(round(max(0.0, min(w - crop_w, cx - crop_w / 2.0))))
-    y0 = int(round(max(0.0, min(h - crop_h, cy - crop_h / 2.0))))
+    x0 = round(max(0.0, min(w - crop_w, cx - crop_w / 2.0)))
+    y0 = round(max(0.0, min(h - crop_h, cy - crop_h / 2.0)))
     img = Image.fromarray(rgb, mode="RGB").crop((x0, y0, x0 + crop_w, y0 + crop_h))
     img = img.resize((w, h), Image.Resampling.BILINEAR)
     return np.asarray(img, dtype=np.uint8)

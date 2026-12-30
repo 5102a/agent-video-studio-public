@@ -385,7 +385,7 @@ class LyricOverlayEngine:
         base_size = int(self.spec["font_size_px"])
         self.font_size_px = base_size
         trans_scale = float(self.spec.get("translation_scale", 0.72))
-        self.secondary_size_px = max(14, int(round(base_size * trans_scale)))
+        self.secondary_size_px = max(14, round(base_size * trans_scale))
 
         self.primary_font = _load_font(self.font_path, self.font_index, self.font_size_px)
         self.secondary_font = _load_font(self.font_path, self.font_index, self.secondary_size_px)
@@ -401,9 +401,9 @@ class LyricOverlayEngine:
         self.primary_rgb = hex_to_rgb(str(cols.get("primary_hex", "#FFFFFF")))
         self.secondary_rgb = hex_to_rgb(str(cols.get("secondary_hex", "#D6E4FF")))
         self.outline_rgb = hex_to_rgb(str(cols.get("outline_hex", "#0A0E1A")))
-        self.outline_width = max(0, int(round(float(cols.get("outline_width_px", 3.0)))))
+        self.outline_width = max(0, round(float(cols.get("outline_width_px", 3.0))))
         self.shadow_opacity = max(0.0, min(1.0, float(cols.get("shadow_opacity", 0.6))))
-        self.shadow_offset = max(2, int(round(self.font_size_px * 0.06)))
+        self.shadow_offset = max(2, round(self.font_size_px * 0.06))
 
         self.pad_x = max(8, round(base_size * 0.45))
         self.pad_y = max(5, round(base_size * 0.22))
@@ -490,11 +490,11 @@ class LyricOverlayEngine:
 
             # Anchor vertical placement strictly inside vertical safe margin
             if self.position == "top_center":
-                top_y = int(round(margin_px_v + self.height * 0.02))
+                top_y = round(margin_px_v + self.height * 0.02)
             elif self.position == "middle_center":
-                top_y = int(round((self.height - total_h) * 0.5))
+                top_y = round((self.height - total_h) * 0.5)
             elif self.position == "lower_third":
-                target_bottom = int(round(self.height * (1.0 - max(self.safe_v + 0.04, 0.16))))
+                target_bottom = round(self.height * (1.0 - max(self.safe_v + 0.04, 0.16)))
                 top_y = target_bottom - total_h
             else:  # bottom_center
                 target_bottom = lower - self.pad_y - self.shadow_offset
@@ -514,8 +514,8 @@ class LyricOverlayEngine:
                     prev_tr = measured[idx - 1][0]
                     cur_y += pair_gap if prev_tr != is_tr else row_gap
                 # Position so actual rendered ink left/top aligns symmetrically
-                draw_x = int(round((self.width - rw) * 0.5 - bb[0]))
-                draw_y = int(round(cur_y - bb[1]))
+                draw_x = round((self.width - rw) * 0.5 - bb[0])
+                draw_y = round(cur_y - bb[1])
                 rx0 = draw_x + bb[0]
                 ry0 = draw_y + bb[1]
                 rx1 = draw_x + bb[2] + (self.shadow_offset if self.shadow_opacity > 0 else 0)
@@ -641,7 +641,7 @@ class LyricOverlayEngine:
             if local < fade_frames:
                 u = smoothstep((local + 1) / float(fade_frames + 1))
                 alpha_mul = u
-                dy_shift = int(round((1.0 - u) * self.font_size_px * 0.45))
+                dy_shift = round((1.0 - u) * self.font_size_px * 0.45)
             elif local >= dur - fade_frames:
                 alpha_mul = smoothstep((dur - local) / float(fade_frames + 1))
             else:
@@ -675,7 +675,7 @@ class LyricOverlayEngine:
         patch = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
         draw = ImageDraw.Draw(patch, "RGBA")
         main_alpha = 255
-        shadow_alpha = int(round(255 * self.shadow_opacity))
+        shadow_alpha = round(255 * self.shadow_opacity)
 
         draw.rounded_rectangle(
             (0, 0, pw - 1, ph - 1),
@@ -692,7 +692,7 @@ class LyricOverlayEngine:
                 rgb = self.outline_rgb
             text = row.text
             if self.animation == "typewriter" and not row.is_translation:
-                n_chars = max(1, int(math.ceil(len(text) * typewriter_u)))
+                n_chars = max(1, math.ceil(len(text) * typewriter_u))
                 text = text[:n_chars]
 
             rx = row.x - px0
@@ -728,7 +728,7 @@ class LyricOverlayEngine:
                     stroke_width=sw,
                     stroke_fill=(*self.outline_rgb, main_alpha) if sw > 0 else None,
                 )
-                split_x = max(0, min(pw, int(round((row.bbox[0] - px0) + row.width * karaoke_u))))
+                split_x = max(0, min(pw, round((row.bbox[0] - px0) + row.width * karaoke_u)))
                 if split_x > 0:
                     hi_crop = hi_layer.crop((0, 0, split_x, ph))
                     base_layer.paste(hi_crop, (0, 0))
@@ -745,8 +745,8 @@ class LyricOverlayEngine:
                 )
 
         if scale_pop != 1.0 and pw > 8 and ph > 8:
-            nw = max(2, int(round(pw * scale_pop)))
-            nh = max(2, int(round(ph * scale_pop)))
+            nw = max(2, round(pw * scale_pop))
+            nh = max(2, round(ph * scale_pop))
             scaled = patch.resize((nw, nh), Image.Resampling.BILINEAR)
             canvas = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
             canvas.paste(scaled, ((pw - nw) // 2, (ph - nh) // 2))

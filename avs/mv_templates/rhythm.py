@@ -419,7 +419,7 @@ def render_glitch_beat(
     arr = resize_rgb_array(np.clip(field, 0, 255).astype(np.uint8), width, height)
 
     # Smooth chromatic channel displacement proportional to beat & continuous phase
-    shift = int(round((4.0 + 10.0 * beat + 4.0 * react) * min(1.5, intensity)))
+    shift = round((4.0 + 10.0 * beat + 4.0 * react) * min(1.5, intensity))
     out = arr.copy()
     if shift > 0:
         out[:, :, 0] = np.roll(arr[:, :, 0], shift, axis=1)

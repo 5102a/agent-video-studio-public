@@ -14,6 +14,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import wave
@@ -174,7 +175,7 @@ def _measure_loudness(wav_path: Path) -> dict[str, Any]:
             "lra_lu": None if lra is None else round(lra, 3),
             "method": "ffmpeg_ebur128",
         }
-    except Exception:
+    except (OSError, ValueError, subprocess.SubprocessError):
         # Pure PCM peak fallback
         with wave.open(str(wav_path), "rb") as wav:
             raw = wav.readframes(wav.getnframes())
@@ -196,7 +197,7 @@ def _normalize_curve(values: list[float], *, percentile: float = 99.0) -> list[f
     if not values:
         return [0.0]
     ordered = sorted(max(0.0, float(v)) for v in values)
-    idx = min(len(ordered) - 1, max(0, int(round((percentile / 100.0) * (len(ordered) - 1)))))
+    idx = min(len(ordered) - 1, max(0, round((percentile / 100.0) * (len(ordered) - 1))))
     scale = ordered[idx]
     if scale <= 1e-12:
         scale = ordered[-1]
@@ -222,7 +223,7 @@ def _resample_curve_to_grid(
     for i in range(count):
         t_s = (i * step_ms) / 1000.0
         pos = t_s / src_step_s
-        lo = min(n - 1, max(0, int(math.floor(pos))))
+        lo = min(n - 1, max(0, math.floor(pos)))
         hi = min(n - 1, lo + 1)
         frac = pos - lo
         val = values[lo] * (1.0 - frac) + values[hi] * frac
@@ -327,7 +328,7 @@ def _analyze_with_librosa(
             raw_times_s = librosa.frames_to_time(refined_frames, sr=sr, hop_length=HOP_LENGTH)
             prev_ms = -1
             for bf_i, t_s in zip(refined_frames, raw_times_s, strict=True):
-                t_ms = int(round(float(t_s) * 1000.0))
+                t_ms = round(float(t_s) * 1000.0)
                 if 0 <= t_ms <= duration_ms and t_ms > prev_ms:
                     beat_times_ms.append(t_ms)
                     beat_strengths.append(norm_onset[min(bf_i, len(norm_onset) - 1)])
@@ -355,7 +356,7 @@ def _analyze_with_librosa(
         period_ms = 60000.0 / bpm_value
         k = 0
         while True:
-            t_ms = int(round(k * period_ms))
+            t_ms = round(k * period_ms)
             if t_ms > duration_ms:
                 break
             beat_times_ms.append(t_ms)
@@ -429,7 +430,7 @@ def _analyze_with_stdlib_fallback(
         period_ms = 60000.0 / bpm_value
         k = 0
         while True:
-            t_ms = int(round(k * period_ms))
+            t_ms = round(k * period_ms)
             if t_ms > duration_ms:
                 break
             beat_times_ms.append(t_ms)

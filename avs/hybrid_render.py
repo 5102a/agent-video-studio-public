@@ -16,7 +16,7 @@ import tempfile
 import time
 import wave
 from collections import Counter
-from contextlib import closing, nullcontext
+from contextlib import ExitStack, closing, nullcontext
 from fractions import Fraction
 from itertools import repeat
 from pathlib import Path
@@ -177,7 +177,7 @@ def _build_audio_states(
     b_ptr = 0
     for frame in range(total_frames):
         t_ms = float(Fraction(frame * 1000, fps))
-        idx = min(len(vals) - 1, max(0, int(round(t_ms / step_ms))))
+        idx = min(len(vals) - 1, max(0, round(t_ms / step_ms)))
         while b_ptr + 1 < len(beat_times_ms) and beat_times_ms[b_ptr + 1] <= t_ms:
             b_ptr += 1
         beat_pulse = 0.0
@@ -354,15 +354,18 @@ def _start_mp4_encoder(
         "+faststart",
         str(output_path),
     ]
-    stderr_file = tempfile.TemporaryFile()
-    proc = subprocess.Popen(
-        cmd,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.DEVNULL,
-        stderr=stderr_file,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
-    return proc, stderr_file
+    with ExitStack() as cleanup:
+        stderr_file = cleanup.enter_context(tempfile.TemporaryFile())
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr_file,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        # Transfer ownership to _finish_encoder only after a successful spawn.
+        cleanup.pop_all()
+        return proc, stderr_file
 
 
 def _finish_encoder(proc: subprocess.Popen[bytes], stderr_file: Any, label: str) -> None:
@@ -504,7 +507,7 @@ def _probe_audio_stream_spec(audio_path: Path) -> tuple[int, int]:
     if s0.get("duration_ts") is not None and str(s0["duration_ts"]).isdigit():
         total_samples = int(s0["duration_ts"])
     elif s0.get("duration") is not None:
-        total_samples = int(round(float(s0["duration"]) * sr))
+        total_samples = round(float(s0["duration"]) * sr)
     else:
         raise ContractError(f"unable to read sample count for {audio_path.name}", code="audio_probe_failed")
     return sr, total_samples
@@ -595,7 +598,7 @@ def hybrid_render(
         }
         if detail:
             err_item["detail"] = detail
-        elapsed_ms = int(round((time.monotonic() - t0) * 1000.0))
+        elapsed_ms = round((time.monotonic() - t0) * 1000.0)
         receipt = build_render_receipt(
             job_id=meta["job_id"],
             project_id=meta["project_id"],
@@ -958,7 +961,7 @@ def hybrid_render(
                     plan_stamp=clean_stamp,
                 )
 
-            thumb_target_frame = min(total_frames - 1, int(round(total_frames * 0.35)))
+            thumb_target_frame = min(total_frames - 1, round(total_frames * 0.35))
             thumb_frame: np.ndarray | None = None
             sheet_samples: list[tuple[str, np.ndarray]] = []
             prev_tail_frame: np.ndarray | None = None
@@ -1158,7 +1161,7 @@ def hybrid_render(
             if item["shot"].get("mute_source_audio") is False:
                 qa["unchecked"].append(f"{item['shot_id']}: source audio ignored, master only")
 
-        elapsed_ms = int(round((time.monotonic() - t0) * 1000.0))
+        elapsed_ms = round((time.monotonic() - t0) * 1000.0)
         if qa["verify_ok"] and qa["beat_cut_sync"]["pass"] and not qa["rework_shots"]:
             status = "ok"
             next_action = None
