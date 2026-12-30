@@ -72,9 +72,23 @@ class VisualTests(unittest.TestCase):
                     self.assertGreaterEqual(item.font_size, 60)
                     self.assertLess(area(item.union_bbox) / (w * h), 0.16)
                     self.assertTrue(item.rows[1].is_translation)
+                    # Exercise both cases: visual legibility over a white
+                    # source and A09 against the untouched template raster.
                     light = np.full((h, w, 3), 255, np.uint8)
-                    final = engine.composite_on_rgb(light, fps // 2)
-                    bg = engine.composite_on_rgb(light, fps // 2, hide_fill=True)
+                    card = engine.composite_on_rgb(light, fps // 2)
+                    l, t, r, b = item.union_bbox
+                    self.assertLess(luma(card[t + 6, (l + r) // 2]), 0.05)
+                    self.assertGreater(luma(card[t:b, l:r]).max(), 0.90)
+                    bg = render_template_frame(
+                        STAGES[0],
+                        width=w,
+                        height=h,
+                        frame_idx=fps // 2,
+                        shot_len=fps,
+                        params=PARAMS,
+                        audio_state={"fps": fps},
+                    )
+                    final = engine.composite_on_rgb(bg, fps // 2)
                     # The solid vertical stroke of H is measured from the actual mask.
                     x, y, u, v = item.rows[0].bbox
                     mask = luma(final[y:v, x:u]) > 0.85
@@ -108,7 +122,7 @@ class VisualTests(unittest.TestCase):
                                     "start_frame": 0,
                                     "end_frame": fps,
                                     "plate": item.union_bbox,
-                                    "plate_alpha": 236 / 255,
+                                    "plate_alpha": 247 / 255,
                                     "alpha": 1,
                                     "glyphs": [stroke],
                                     "baseline": [x, y],
@@ -213,6 +227,9 @@ class VisualTests(unittest.TestCase):
         for fps in (24, 30):
             states = _build_audio_states(timeline(fps))
             self.assertLess(np.max(np.abs(np.diff([a["low"] for a in states]))), 0.3)
+            np.testing.assert_allclose(
+                [a["track_progress"] for a in states], np.linspace(0, 1, fps * 2)
+            )
             self.assertTrue(np.all(np.diff([a["travel"] for a in states]) > 0))
             self.assertNotEqual(states[1]["low"], states[1]["mid"])
             for tid in STAGES:
@@ -225,7 +242,7 @@ class VisualTests(unittest.TestCase):
                             height=180,
                             frame_idx=i,
                             shot_len=2 * fps,
-                            params={**PARAMS, "grain": 0},
+                            params=PARAMS,
                             plate_image=art,
                             audio_state=state,
                         )
@@ -233,6 +250,64 @@ class VisualTests(unittest.TestCase):
                     self.assertFalse(check.unknown)
                     for counter in (check.general, check.general_area, check.red, check.red_area):
                         self.assertLessEqual(counter.maximum, 1)
+
+    def test_default_motion_survives_qa_thumbnail(self):
+        # A moving detail may vanish entirely in the renderer's 48px scan.
+        # Sample consecutive pairs throughout a long shot without lyrics,
+        # transitions, drift or any other extra source of movement.
+        for w, h, fps in ((320, 180, 30), (180, 320, 24)):
+            art = plate().resize((2 * w, 2 * h))
+            for tid in STAGES:
+                motions = [None]
+                if tid == STAGES[-1]:
+                    motions.extend(("push_in", "pull_out", "pan_left", "pan_right"))
+                for motion in motions:
+                    with self.subTest(tid=tid, motion=motion, fps=fps):
+                        params = PARAMS.copy()
+                        if motion:
+                            params["camera"] = {"motion": motion, "amount": 0.014}
+                        steps = []
+                        for start in range(0, 5 * fps, fps // 2):
+                            pair = []
+                            for i in (start, start + 1):
+                                rgb = render_template_frame(
+                                    tid,
+                                    width=w,
+                                    height=h,
+                                    frame_idx=i,
+                                    shot_len=5 * fps,
+                                    params=params,
+                                    plate_image=art,
+                                    audio_state={"fps": fps},
+                                )
+                                thumb = (
+                                    Image.fromarray(rgb)
+                                    .convert("L")
+                                    .resize((48, 48), Image.Resampling.BOX)
+                                )
+                                pair.append(np.asarray(thumb, dtype="f"))
+                            steps.append(np.abs(pair[1] - pair[0]).mean())
+                        for i in range(len(steps) - 3):
+                            self.assertGreater(max(steps[i : i + 4]), 0.5)
+
+    def test_sleeve_progress_does_not_restart_at_a_cut(self):
+        for fps in (24, 30):
+            states = _build_audio_states(timeline(fps))
+            line = []
+            for i in (0, fps - 1, fps):
+                frame = render_template_frame(
+                    "typo.lyric_focus",
+                    width=640,
+                    height=360,
+                    frame_idx=i % fps,
+                    shot_len=fps,
+                    params=PARAMS,
+                    audio_state=states[i],
+                )
+                y = int(360 - 1.5 * 0.062 * 360)
+                line.append(frame[y, 160:240].mean())
+            self.assertGreater(line[1], line[0] + 40)
+            self.assertAlmostEqual(line[2], line[1], delta=5)
 
     def test_ken_burns_subpixel_direction_and_aliases(self):
         ramp = np.tile(np.arange(256, dtype=np.uint8), (144, 1))
