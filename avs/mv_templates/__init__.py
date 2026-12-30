@@ -100,7 +100,7 @@ def render_template_frame(
         or {"rms": 0.4, "onset": 0.3, "beat_pulse": 0.2, "low": 0.4, "mid": 0.4, "high": 0.3}
     )
     if template_id in SMOOTHED_STAGES and not params.get("audio_reactive", {}).get("enabled", True):
-        state = {"fps": state.get("fps", 30)}
+        state = {k: v for k, v in state.items() if k in {"fps", "track_progress"}}
     if template_id == "plate.ken_burns_image":
         rgb = fn(width, height, frame_idx, shot_len, params, state, plate_image=plate_image)
         # plate template applies its own Ken Burns camera motion directly in source coordinates

@@ -207,10 +207,11 @@ def _build_audio_states(
         decay[start:end] = [smoothing ** (30 / fps)] * (end - start)
     travel = 0.0
     previous = states[0]
-    for state, factor in zip(states, decay, strict=True):
+    for index, (state, factor) in enumerate(zip(states, decay, strict=True)):
         for key, value in state.items():
             state[key] = previous[key] * factor + value * (1 - factor)
         state["fps"] = fps
+        state["track_progress"] = index / max(1, total_frames - 1)
         state["travel"] = travel
         travel += (0.72 + 0.4 * state["rms"] + 0.55 * state["beat_pulse"]) / fps
         previous = state

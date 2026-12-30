@@ -116,7 +116,9 @@ def render_lyric_focus(
 ) -> np.ndarray:
     unit = min(width, height)
     cx, cy = width / 2, height * 0.42
-    phase = frame_phase(frame_idx, shot_len)
+    # The sleeve follows the track. Resetting this bright line on each
+    # shot cuts it back to black just before the playhead crosses it again.
+    phase = audio_state.get("track_progress", frame_phase(frame_idx, shot_len))
     t = frame_idx / audio_state.get("fps", 30) * float(params.get("speed", 1))
     drive = min(1, reactive_value(params, audio_state))
     accent = lerp_rgb((255, 173, 102), parse_palette(params)[2], 0.1)
@@ -172,7 +174,11 @@ def render_lyric_focus(
     y = height - inset * 1.5
     length = width - 4 * inset
     draw.line((2 * inset, y, width - 2 * inset, y), fill=(*accent, 74), width=max(1, unit // 640))
-    draw.line((2 * inset, y, 2 * inset + phase * length, y), fill=accent, width=max(1, unit // 360))
+    draw.line(
+        (2 * inset, y, 2 * inset + phase * length, y),
+        fill=(*accent, 154),
+        width=max(1, unit // 360),
+    )
     return np.asarray(img)
 
 

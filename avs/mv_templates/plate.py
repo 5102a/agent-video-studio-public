@@ -6,7 +6,7 @@ import math
 from typing import Any
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 from ._base import ensure_nonblack_bg, frame_phase, parse_palette, smoothstep
 
@@ -51,11 +51,12 @@ def render_ken_burns_image(
 
     cam = params.get("camera") if isinstance(params.get("camera"), dict) else {}
     motion = str(cam.get("motion", "push_in"))
-    amount = float(cam.get("amount", 0.14))
+    amount = float(cam.get("amount", 0.055))
     intensity = float(params.get("motion_intensity", 1))
     amt = min(0.5, amount * intensity)
-    # Keep a little velocity through the endpoints of long, slow shots.
-    u = 0.55 * phase + 0.45 * eased
+    # Approach the ends of a pan slowly so reversing the shot does not
+    # immediately sweep the same narrow, backlit edge across the frame.
+    u = 0.12 * phase + 0.88 * eased
     x, y = 0.5, 0.5
     if motion in ("pull_out", "zoom_out"):
         zoom = 1 + amt * (1 - u)
@@ -81,8 +82,25 @@ def render_ken_burns_image(
         Image.Resampling.BICUBIC,
         box=(x0, y0, min(pw, x0 + crop_w), min(ph, y0 + crop_h)),
     )
-    density = float(params.get("density", 0))
+    density = float(params.get("density", 0.35))
     if density > 0:
+        # A low-frequency veil adds halation to moving, backlit details.
+        # Keep the unfiltered image as the main layer even on fast moves.
+        fps = audio_state.get("fps", 30)
+        travel = 0 if motion == "static" else amt * fps * max(width, height) / shot_len
+        if travel > 0:
+            span = max(8, min(32, round(1.5 * travel)))
+            veil = img.resize(
+                (max(1, width // span), max(1, height // span)), Image.Resampling.BOX
+            ).resize(img.size, Image.Resampling.BILINEAR)
+            # Preserve low-contrast ink, whose detail a uniform blur loses.
+            delta = ImageChops.difference(img.convert("L"), veil.convert("L"))
+            strength = min(1, density / 0.35) * smoothstep(travel / 4)
+            mask = delta.point(lambda d: round(125 * strength * smoothstep((d - 12) / 32)))
+            img = Image.composite(veil, img, mask)
+        # Keep exposure consistent across adjacent shots of the same art.
+        shoulder = 0.012 * min(1, density / 0.35)
+        img = img.point(lambda c: c if c <= 104 else 104 + (c - 104) / (1 + (c - 104) * shoulder))
         draw = ImageDraw.Draw(img, "RGBA")
         rng = np.random.default_rng(int(params.get("seed", 0)))
         t = frame_idx / audio_state.get("fps", 30) * intensity * float(params.get("speed", 1))
@@ -93,14 +111,14 @@ def render_ken_burns_image(
                 py = ((b - t * (0.015 + depth * 0.035)) % 1) * height
                 r = unit * (0.001 + 0.003 * depth)
                 draw.ellipse(
-                    (px - r, py - r, px + r, py + r), fill=(255, 220, 155, round(14 + 22 * depth))
+                    (px - r, py - r, px + r, py + r), fill=(255, 220, 155, round(8 + 10 * depth))
                 )
             else:
                 px = (a - t * 0.11) % 1 * width
                 py = (b + t * (0.38 + depth * 0.25)) % 1 * height
                 draw.line(
                     (px, py, px - unit * 0.004, py + unit * 0.026),
-                    fill=(194, 217, 241, 23),
+                    fill=(194, 217, 241, 13),
                     width=max(1, unit // 800),
                 )
     return np.asarray(img)
